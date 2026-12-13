@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-CUDA-MOEA 1.0.0 的[单卡 DTLZ 实验](scaling/README.zh-CN.md)使用独立流程。本页介绍旧版 A–D 实验。
+CUDA-MOEA 1.0.0 的[单卡 DTLZ 实验](scaling/README.zh-CN.md)和[分问题数值表](scaling/results/README.md)使用独立流程。本页介绍旧版 A–D 实验。
 
 `TEST_PLAN.zh-CN.md` 是中文参数规范。运行入口负责执行算法、保存原始矩阵、记录时间与校验完整性；离线分析脚本只读取已保存数据，用于计算 IGD/HV/EU 和统计派生表，不参与算法计时。绘图由 notebook 读取派生表完成。
 

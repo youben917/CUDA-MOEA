@@ -11,7 +11,9 @@
 
 [English](README.md) | 简体中文
 
-**单卡运行百万种群，每代只需几毫秒。** 在一张 RTX PRO 6000 Blackwell 上求解 DTLZ2，种群容量为 **1,048,576**，每个个体有 500 个决策变量、3 个目标。连续运行 4,001 代，CUDA-NSGA-III 平均 **6.13 ms/代**，CUDA-RVEA 平均 **4.11 ms/代**。这里的耗时是种子 2887 的单次运行均值，不含初始化和结果导出。
+**单卡运行百万种群，每代只需几毫秒。** 在一张 RTX PRO 6000 Blackwell 上求解 DTLZ2，种群容量为 **1,048,576**，每个个体有 500 个决策变量、3 个目标。连续运行 4,001 代，CUDA-NSGA-III 平均 **6.13 ms/代**，CUDA-RVEA 平均 **4.11 ms/代**。下方两种算法的配对实验覆盖至 **16,777,216（2²⁴）**。
+
+**显存效率**　2²⁴ 个体、500 个 FP32 变量时，一份决策矩阵占 **31.25 GiB**。两份矩阵合计占 **62.5 GiB**。计入工作区后，DTLZ1–7 实测的单卡显存峰值增量最高为 NSGA-III **66.88 GiB**、RVEA **65.53 GiB**。
 
 ![Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.9-blue)
@@ -20,13 +22,43 @@
 
 CUDA-MOEA 1.0.0 是首个稳定版。标准 DTLZ1–7 实验可以从 Python 调用 `cm.run_dtlz`，也可以独立运行 CUDA 程序。自定义问题可用 `cm.NSGA3` 和 `cm.RVEA` 组合 PyTorch 算子及[原生 CUDA 问题](docs/NATIVE_PROBLEMS.zh-CN.md)。
 
-[安装](#安装) · [快速开始](#快速开始) · [Python API](docs/API.zh-CN.md) · [DTLZ 测试方法](tests/benchmark/scaling/README.zh-CN.md)
+[安装](#安装) · [快速开始](#快速开始) · [完整数值表](tests/benchmark/scaling/results/README.md) · [复现实验](tests/benchmark/scaling/README.zh-CN.md)
+
+## 单卡种群扩展实验
+
+在每张 RTX PRO 6000 Blackwell 上独立运行一个任务。**每组 4,001 代**，3 个目标、500 个决策变量，固定种子 2887。两种算法各跑 7 个问题和 11 档种群容量，共 **154 组**。横轴每向右一档，容量翻倍，从 16,384 增至 16,777,216。
+
+### 每代耗时
+
+图中是 4,001 个 CUDA 事件区间的均值，单位为毫秒，纵轴使用对数刻度。计时从初始化完成后开始，到最后一代结束为止。RVEA 的容量与 NSGA-III 一致，实际存活个体数随入选的参考方向数变化。
+
+![七个 DTLZ 问题的平均每代毫秒数与种群容量](tests/benchmark/scaling/results/runtime.svg)
+
+在 2²⁴ 的 DTLZ4 上，NSGA-III 前 5 代占迭代总耗时的 28.3%。计入这 5 代后，平均每代 264 ms，中位数为 173 ms。
+
+### 最终解集质量
+
+IGD 越小，解析前沿的 131,072 个参考点到最终非支配解集的平均距离越短。HV 越大，解集在指定参考点内支配的体积越大。**HV 只在同一问题内比较**。两图分别采用对数和线性纵轴。
+
+![DTLZ1 至 DTLZ7 最终 IGD，越低越好](tests/benchmark/scaling/results/igd.svg)
+
+![DTLZ1 至 DTLZ7 最终三维超体积，越高越好](tests/benchmark/scaling/results/hv.svg)
+
+容量从 2¹⁴ 增至 2²⁴ 后，NSGA-III 在 DTLZ2 上的 IGD 从 0.0039 降至 0.000152，RVEA 从 0.00395 降至 0.000168。2²⁴ 时 RVEA 在 DTLZ6 上的 IGD 仍为 1.166，使用参考点 (1.1, 1.1, 1.1) 时 HV 为 0。[实验说明](tests/benchmark/scaling/README.zh-CN.md) 给出了另一组参考点下的结果。
+
+### 显存开销
+
+在 2²⁴ 个体、500 个变量时，仅一份 FP32 决策矩阵就占 31.25 GiB。两份矩阵共占 62.5 GiB，此时还未计入工作区和 CUDA 上下文。下图给出 NVML 采样的显存峰值增量。
+
+![各问题的单卡峰值显存增量与决策矩阵容量](tests/benchmark/scaling/results/memory.svg)
+
+最大档每代评估的子代数量是最小档的 1,024 倍。固定代数可以比较扩容带来的收益和成本。每组采用一个种子，无法据此估计跨种子的波动。[下载 CSV](tests/benchmark/scaling/results/summary.csv) 可查看迭代总耗时、每代耗时分位数、存活个体数及完整精度的质量指标。
 
 ## 大种群如何在单卡上运行
 
 - **NSGA-III** 采用隐式非支配排序，省去显式存储支配对的开销。参考方向关联对规则网格缩小候选区间，并保留通用搜索路径。
 - **RVEA** 紧凑保存选中的个体。三目标参考网格随目标范围拉伸后，先用邻近方向收紧搜索边界，再按原有 FP32 评分和编号规则选择方向。
-- **大种群实现** 采用宽索引访问决策矩阵，复用临时缓冲区，按需启用单矩阵回放。当种群容量为 2²⁵、每个个体有 500 个变量时，一份 FP32 决策矩阵占 62.5 GiB。单矩阵回放分批评估子代，再用相同的随机数序列重建入选子代，省下第二份完整决策矩阵。
+- **大种群实现** 采用宽索引访问决策矩阵，复用临时缓冲区，按需启用单矩阵回放。可直接使用 CUDA 程序，也可从 Python 读取内存映射的最终目标值。
 
 ## 内置组件
 
@@ -55,7 +87,16 @@ CUDA-MOEA 1.0.0 是首个稳定版。标准 DTLZ1–7 实验可以从 Python 调
 
 ## 安装
 
-从本仓库构建 1.0.0。只运行原生 DTLZ 程序时，可以跳过 PyTorch，直接按[独立编译说明](tests/benchmark/scaling/README.zh-CN.md)操作。
+[PyPI 1.0.0](https://pypi.org/project/cuda-moea/1.0.0/) 提供源码包。[GitHub Release](https://github.com/youben917/CUDA-MOEA/releases/tag/v1.0.0) 另附 CPython 3.11、Linux x86-64 的预编译 wheel，请先确认 Python、PyTorch 和 CUDA 兼容。只运行原生 DTLZ 程序时，可以跳过 PyTorch，直接按[独立编译说明](tests/benchmark/scaling/README.zh-CN.md)操作。
+
+### 从 PyPI 安装
+
+在已装好 CUDA 版 PyTorch、CMake、setuptools 和 wheel 的环境中执行。下面以计算能力 8.9 为例，其他 GPU 的取值见下表。
+
+```bash
+CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
+  python -m pip install cuda-moea==1.0.0 --no-build-isolation
+```
 
 ### 从源码安装
 
@@ -100,7 +141,7 @@ run = cm.run_dtlz(
 print(run.active_count, run.objectives.shape, run.mean_ms)
 ```
 
-将 `"NSGA3"` 改为 `"RVEA"` 并更换输出目录，即可切换算法。下面的可组合 API 支持自定义算子和逐代控制，显存需求和 RVEA 默认参数有所不同。
+将 `"NSGA3"` 改为 `"RVEA"` 并更换输出目录，即可切换算法。上面的扩展曲线使用这一独立运行路径。下面的可组合 API 支持自定义算子和逐代控制，显存需求和 RVEA 默认参数有所不同。
 
 ### 组合 PyTorch 算子
 
@@ -163,7 +204,7 @@ result = algorithm.run()
 | 运行内置问题 | [NSGA-III 求解 DTLZ1](examples/nsga3_torch.py) · [RVEA 求解带约束的 CSDP](examples/rvea_torch.py) |
 | 自定义问题或算子 | [PyTorch 神经网络示例](examples/python_example.py) · [原生 CUDA 问题](docs/NATIVE_PROBLEMS.zh-CN.md) |
 | 查看接口与默认参数 | [Python API](docs/API.zh-CN.md) |
-| 复现实验 | [测试流程与指标](tests/benchmark/scaling/README.zh-CN.md) |
+| 复现实验 | [测试流程与指标](tests/benchmark/scaling/README.zh-CN.md) · [完整数值表](tests/benchmark/scaling/results/README.md) |
 | 构建与验证 | [开发指南](docs/DEVELOPMENT.zh-CN.md) · [评估指南](tests/evaluation/README.md) |
 
 ## 升级到 1.0.0

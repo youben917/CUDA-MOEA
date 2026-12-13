@@ -2,8 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-For CUDA-MOEA 1.0.0, see the [single-GPU DTLZ protocol](scaling/README.md).
-This page covers the earlier A–D study.
+For CUDA-MOEA 1.0.0, see the [single-GPU DTLZ study](scaling/README.md)
+and its [paired measurements](scaling/results/README.md). This page covers
+the earlier A–D study.
 
 [`TEST_PLAN.md`](TEST_PLAN.md) is the authoritative parameter specification.
 Execution scripts run algorithms, preserve raw matrices, record timing, and

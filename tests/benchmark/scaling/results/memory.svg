@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" width="1440" height="605" viewBox="0 0 1440 605" aria-labelledby="title description">
+<title id="title">Device memory</title><desc id="description">Peak NVML memory increase on one GPU. Lines give medians over seven problems and whiskers give the full range.</desc>
+<rect width="100%" height="100%" fill="white"/>
+<g font-family="Inter, Segoe UI, Arial, DejaVu Sans, sans-serif" style="font-variant-numeric:tabular-nums">
+<rect x="40.00" y="31.00" width="28.00" height="6.00" fill="#145DC1" rx="3"/>
+<rect x="72.00" y="31.00" width="13.00" height="6.00" fill="#C44B10" rx="3"/>
+<text x="100.00" y="40.00" fill="#47617A" font-size="17" font-weight="700" text-anchor="start" letter-spacing="1.25">CUDA-MOEA   /   1.0.0</text>
+<text x="40.00" y="98.00" fill="#102842" font-size="45" font-weight="700" text-anchor="start" letter-spacing="0">Device memory</text>
+<text x="40.00" y="137.00" fill="#47617A" font-size="21" font-weight="400" text-anchor="start" letter-spacing="0">Peak increase in GiB   ·   One GPU per run</text>
+<polyline points="1008.00,82.00 1069.00,82.00" stroke="#145DC1" stroke-width="3.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1038.00" cy="82.00" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"></circle>
+<text x="1085.00" y="89.00" fill="#102842" font-size="22" font-weight="700" text-anchor="start" letter-spacing="0">NSGA-III</text>
+<polyline points="1233.00,82.00 1294.00,82.00" stroke="#C44B10" stroke-width="3.8" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6"/>
+<path d="M1263.00 77.30l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"></path>
+<text x="1310.00" y="89.00" fill="#102842" font-size="22" font-weight="700" text-anchor="start" letter-spacing="0">RVEA</text>
+<text x="1397.00" y="137.00" fill="#47617A" font-size="19" font-weight="500" text-anchor="end" letter-spacing="0">Median and range across DTLZ1–7</text>
+<polyline points="40.00,162.00 1400.00,162.00" stroke="#D8E3EC" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40.00" y="203.00" fill="#102842" font-size="22" font-weight="700" text-anchor="start" letter-spacing="0">Peak device-memory increase</text>
+<polyline points="103.00,470.00 841.00,470.00" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="86.00" y="476.00" fill="#47617A" font-size="17" font-weight="400" text-anchor="end" letter-spacing="0">0</text>
+<polyline points="103.00,407.50 841.00,407.50" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="86.00" y="413.50" fill="#47617A" font-size="17" font-weight="400" text-anchor="end" letter-spacing="0">20</text>
+<polyline points="103.00,345.00 841.00,345.00" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="86.00" y="351.00" fill="#47617A" font-size="17" font-weight="400" text-anchor="end" letter-spacing="0">40</text>
+<polyline points="103.00,282.50 841.00,282.50" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="86.00" y="288.50" fill="#47617A" font-size="17" font-weight="400" text-anchor="end" letter-spacing="0">60</text>
+<polyline points="103.00,220.00 841.00,220.00" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="86.00" y="226.00" fill="#47617A" font-size="17" font-weight="400" text-anchor="end" letter-spacing="0">80</text>
+<text x="103.00" y="507.00" fill="#47617A" font-size="18" font-weight="400" text-anchor="middle" letter-spacing="0">2¹⁴</text>
+<polyline points="103.00,475.00 103.00,483.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="176.80" y="507.00" fill="#47617A" font-size="18" font-weight="400" text-anchor="middle" letter-spacing="0">2¹⁵</text>
+<polyline points="176.80,475.00 176.80,483.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="250.60" y="507.00" fill="#47617A" font-size="18" font-weight="400" text-anchor="middle" letter-spacing="0">2¹⁶</text>
+<polyline points="250.60,475.00 250.60,483.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="324.40" y="507.00" fill="#47617A" font-size="18" font-weight="400" text-anchor="middle" letter-spacing="0">2¹⁷</text>
+<polyline points="324.40,475.00 324.40,483.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="398.20" y="507.00" fill="#47617A" font-size="18" font-weight="400" text-anchor="middle" letter-spacing="0">2¹⁸</text>
+<polyline points="398.20,475.00 398.20,483.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="472.00" y="507.00" fill="#47617A" font-size="18" font-weight="400" text-anchor="middle" letter-spacing="0">2¹⁹</text>
+<polyline points="472.00,475.00 472.00,483.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="545.80" y="507.00" fill="#47617A" font-size="18" font-weight="400" text-anchor="middle" letter-spacing="0">2²⁰</text>
+<polyline points="545.80,475.00 545.80,483.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="619.60" y="507.00" fill="#47617A" font-size="18" font-weight="400" text-anchor="middle" letter-spacing="0">2²¹</text>
+<polyline points="619.60,475.00 619.60,483.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="693.40" y="507.00" fill="#47617A" font-size="18" font-weight="400" text-anchor="middle" letter-spacing="0">2²²</text>
+<polyline points="693.40,475.00 693.40,483.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="767.20" y="507.00" fill="#47617A" font-size="18" font-weight="400" text-anchor="middle" letter-spacing="0">2²³</text>
+<polyline points="767.20,475.00 767.20,483.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="841.00" y="507.00" fill="#47617A" font-size="18" font-weight="400" text-anchor="middle" letter-spacing="0">2²⁴</text>
+<polyline points="841.00,475.00 841.00,483.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="103.00,466.26 176.80,466.07 250.60,465.68 324.40,464.90 398.20,463.33 472.00,460.11 545.80,453.76 619.60,440.97 693.40,415.39 767.20,364.12 841.00,261.58" stroke="#145DC1" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="103.00,466.26 103.00,466.26" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="98.00,466.26 108.00,466.26" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="98.00,466.26 108.00,466.26" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="103.00" cy="466.26" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>nsga3 · 1.20 to 1.20 GiB · median 1.20</title></circle>
+<polyline points="176.80,466.07 176.80,466.07" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="171.80,466.07 181.80,466.07" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="171.80,466.07 181.80,466.07" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="176.80" cy="466.07" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>nsga3 · 1.26 to 1.26 GiB · median 1.26</title></circle>
+<polyline points="250.60,465.68 250.60,465.68" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="245.60,465.68 255.60,465.68" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="245.60,465.68 255.60,465.68" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="250.60" cy="465.68" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>nsga3 · 1.38 to 1.38 GiB · median 1.38</title></circle>
+<polyline points="324.40,464.90 324.40,464.90" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="319.40,464.90 329.40,464.90" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="319.40,464.90 329.40,464.90" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="324.40" cy="464.90" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>nsga3 · 1.63 to 1.63 GiB · median 1.63</title></circle>
+<polyline points="398.20,463.33 398.20,463.33" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="393.20,463.33 403.20,463.33" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="393.20,463.33 403.20,463.33" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="398.20" cy="463.33" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>nsga3 · 2.13 to 2.13 GiB · median 2.13</title></circle>
+<polyline points="472.00,460.21 472.00,460.11" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="467.00,460.21 477.00,460.21" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="467.00,460.11 477.00,460.11" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="472.00" cy="460.11" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>nsga3 · 3.13 to 3.16 GiB · median 3.16</title></circle>
+<polyline points="545.80,453.86 545.80,453.76" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="540.80,453.86 550.80,453.86" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="540.80,453.76 550.80,453.76" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="545.80" cy="453.76" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>nsga3 · 5.16 to 5.20 GiB · median 5.20</title></circle>
+<polyline points="619.60,441.07 619.60,440.97" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="614.60,441.07 624.60,441.07" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="614.60,440.97 624.60,440.97" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="619.60" cy="440.97" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>nsga3 · 9.26 to 9.29 GiB · median 9.29</title></circle>
+<polyline points="693.40,415.39 693.40,415.19" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="688.40,415.39 698.40,415.39" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="688.40,415.19 698.40,415.19" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="693.40" cy="415.39" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>nsga3 · 17.48 to 17.54 GiB · median 17.48</title></circle>
+<polyline points="767.20,364.21 767.20,363.82" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="762.20,364.21 772.20,364.21" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="762.20,363.82 772.20,363.82" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="767.20" cy="364.12" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>nsga3 · 33.85 to 33.98 GiB · median 33.88</title></circle>
+<polyline points="841.00,261.67 841.00,260.99" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="836.00,261.67 846.00,261.67" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="836.00,260.99 846.00,260.99" stroke="#145DC1" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="841.00" cy="261.58" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>nsga3 · 66.66 to 66.88 GiB · median 66.70</title></circle>
+<polyline points="103.00,467.87 176.80,467.67 250.60,467.28 324.40,466.50 398.20,464.94 472.00,461.81 545.80,455.56 619.60,442.87 693.40,417.58 767.20,366.89 841.00,265.62" stroke="#C44B10" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 5"/>
+<polyline points="103.00,467.87 103.00,467.87" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="98.00,467.87 108.00,467.87" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="98.00,467.87 108.00,467.87" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M103.00 463.17l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>rvea · 0.68 to 0.68 GiB · median 0.68</title></path>
+<polyline points="176.80,467.67 176.80,467.67" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="171.80,467.67 181.80,467.67" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="171.80,467.67 181.80,467.67" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M176.80 462.97l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>rvea · 0.74 to 0.74 GiB · median 0.74</title></path>
+<polyline points="250.60,467.28 250.60,467.28" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="245.60,467.28 255.60,467.28" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="245.60,467.28 255.60,467.28" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M250.60 462.58l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>rvea · 0.87 to 0.87 GiB · median 0.87</title></path>
+<polyline points="324.40,466.50 324.40,466.50" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="319.40,466.50 329.40,466.50" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="319.40,466.50 329.40,466.50" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M324.40 461.80l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>rvea · 1.12 to 1.12 GiB · median 1.12</title></path>
+<polyline points="398.20,464.94 398.20,464.94" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="393.20,464.94 403.20,464.94" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="393.20,464.94 403.20,464.94" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M398.20 460.24l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>rvea · 1.62 to 1.62 GiB · median 1.62</title></path>
+<polyline points="472.00,461.81 472.00,461.81" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="467.00,461.81 477.00,461.81" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="467.00,461.81 477.00,461.81" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M472.00 457.11l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>rvea · 2.62 to 2.62 GiB · median 2.62</title></path>
+<polyline points="545.80,455.56 545.80,455.56" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="540.80,455.56 550.80,455.56" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="540.80,455.56 550.80,455.56" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M545.80 450.86l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>rvea · 4.62 to 4.62 GiB · median 4.62</title></path>
+<polyline points="619.60,442.87 619.60,442.87" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="614.60,442.87 624.60,442.87" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="614.60,442.87 624.60,442.87" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M619.60 438.17l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>rvea · 8.68 to 8.68 GiB · median 8.68</title></path>
+<polyline points="693.40,417.58 693.40,417.48" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="688.40,417.58 698.40,417.58" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="688.40,417.48 698.40,417.48" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M693.40 412.88l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>rvea · 16.78 to 16.81 GiB · median 16.78</title></path>
+<polyline points="767.20,366.89 767.20,366.70" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="762.20,366.89 772.20,366.89" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="762.20,366.70 772.20,366.70" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M767.20 362.19l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>rvea · 32.99 to 33.06 GiB · median 32.99</title></path>
+<polyline points="841.00,265.62 841.00,265.23" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="836.00,265.62 846.00,265.62" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="836.00,265.23 846.00,265.23" stroke="#C44B10" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M841.00 260.92l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>rvea · 65.40 to 65.53 GiB · median 65.40</title></path>
+<rect x="903.00" y="187.00" width="497.00" height="330.00" fill="#F0F5FA" rx="13"/>
+<text x="930.00" y="226.00" fill="#102842" font-size="24" font-weight="700" text-anchor="start" letter-spacing="0">At N = 16,777,216</text>
+<text x="930.00" y="262.00" fill="#47617A" font-size="18" font-weight="600" text-anchor="start" letter-spacing="0">Decision storage in FP32</text>
+<text x="930.00" y="293.00" fill="#102842" font-size="17.5" font-weight="400" text-anchor="start" letter-spacing="0">One matrix</text>
+<rect x="1066.00" y="280.00" width="88.50" height="12.00" fill="#6F88A1" rx="3"/>
+<text x="1370.00" y="293.00" fill="#102842" font-size="18" font-weight="600" text-anchor="end" letter-spacing="0">31.25 GiB</text>
+<text x="930.00" y="334.00" fill="#102842" font-size="17.5" font-weight="400" text-anchor="start" letter-spacing="0">Two matrices</text>
+<rect x="1066.00" y="321.00" width="177.00" height="12.00" fill="#6F88A1" rx="3"/>
+<text x="1370.00" y="334.00" fill="#102842" font-size="18" font-weight="600" text-anchor="end" letter-spacing="0">62.50 GiB</text>
+<polyline points="930.00,355.00 1371.00,355.00" stroke="#C5D5E5" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="930.00" y="387.00" fill="#47617A" font-size="18" font-weight="600" text-anchor="start" letter-spacing="0">Measured peak including workspaces</text>
+<circle cx="938.00" cy="424.00" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"></circle>
+<text x="958.00" y="430.00" fill="#145DC1" font-size="20" font-weight="700" text-anchor="start" letter-spacing="0">NSGA-III</text>
+<text x="1370.00" y="430.00" fill="#102842" font-size="20" font-weight="600" text-anchor="end" letter-spacing="0">66.66 – 66.88 GiB</text>
+<path d="M938.00 466.30l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"></path>
+<text x="958.00" y="477.00" fill="#C44B10" font-size="20" font-weight="700" text-anchor="start" letter-spacing="0">RVEA</text>
+<text x="1370.00" y="477.00" fill="#102842" font-size="20" font-weight="600" text-anchor="end" letter-spacing="0">65.40 – 65.53 GiB</text>
+<polyline points="40.00,549.00 1400.00,549.00" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40.00" y="584.00" fill="#102842" font-size="19" font-weight="600" text-anchor="start" letter-spacing="0">Population size N  ·  Log₂ spacing</text>
+<text x="1399.00" y="584.00" fill="#47617A" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">3 objectives    /    500 variables    /    4,001 generations    /    Seed 2887</text>
+</g>
+</svg>

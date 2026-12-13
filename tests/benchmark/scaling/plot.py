@@ -275,7 +275,7 @@ def load_data(source, powers=POWERS):
     return data
 
 
-def write_tables(data, output):
+def write_tables(data, output, powers=POWERS):
     """Keep the figures accessible even in readers without SVG support."""
     lines = ["# CUDA-MOEA 1.0.0 population scaling", "",
              "[Protocol](../README.md) · [Raw statistics](summary.csv) · "
@@ -287,11 +287,11 @@ def write_tables(data, output):
              "", " · ".join(f"[DTLZ{p}](#dtlz{p})" for p in range(1, 8)), ""]
     for number in range(1, 8):
         problem = f"DTLZ{number}"
-        example = data["nsga3", problem, POWERS[0]]
+        example = data["nsga3", problem, powers[0]]
         lines.extend([f"## {problem}", "", f"HV reference point `({', '.join(example['hv_ref'].split())})`", "",
                       "| Population | NSGA-III ms | RVEA ms | NSGA-III IGD | RVEA IGD | NSGA-III HV | RVEA HV | NSGA-III GiB | RVEA GiB |",
                       "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"])
-        for k in POWERS:
+        for k in powers:
             cells = [f"{2**k:,}"]
             for name, spec in [("mean_ms", ".4f"), ("igd", ".6g"), ("hv", ".7f"),
                                ("peak_delta_gib", ".3f")]:
@@ -309,13 +309,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("summary", type=Path)
     parser.add_argument("--output", type=Path, default=Path("results"))
+    parser.add_argument("--max-power", type=int, choices=POWERS[1:], default=POWERS[-1],
+                        help="Require a complete paired CSV from 2^14 through this power (default 25)")
     args = parser.parse_args()
-    data = load_data(args.summary)
+    powers = tuple(range(POWERS[0], args.max_power + 1))
+    data = load_data(args.summary, powers)
     args.output.mkdir(exist_ok=True, parents=True)
     for metric in METRICS:
-        chart(data, metric, POWERS, args.output)
-    memory_chart(data, POWERS, args.output)
-    write_tables(data, args.output)
+        chart(data, metric, powers, args.output)
+    memory_chart(data, powers, args.output)
+    write_tables(data, args.output, powers)
 
 
 if __name__ == "__main__":

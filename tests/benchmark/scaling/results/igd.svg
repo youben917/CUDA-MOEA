@@ -1,0 +1,403 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" width="1440" height="831" viewBox="0 0 1440 831" aria-labelledby="title description">
+<title id="title">Distance to the Pareto front</title><desc id="description">NSGA-III and RVEA, DTLZ1 to DTLZ7. IGD from 131,072 reference points. Lower is better.</desc>
+<rect width="100%" height="100%" fill="white"/>
+<g font-family="Inter, Segoe UI, Arial, DejaVu Sans, sans-serif" style="font-variant-numeric:tabular-nums">
+<rect x="40.00" y="31.00" width="28.00" height="6.00" fill="#145DC1" rx="3"/>
+<rect x="72.00" y="31.00" width="13.00" height="6.00" fill="#C44B10" rx="3"/>
+<text x="100.00" y="40.00" fill="#47617A" font-size="17" font-weight="700" text-anchor="start" letter-spacing="1.25">CUDA-MOEA   /   1.0.0</text>
+<text x="40.00" y="98.00" fill="#102842" font-size="45" font-weight="700" text-anchor="start" letter-spacing="0">Distance to the Pareto front</text>
+<text x="40.00" y="137.00" fill="#47617A" font-size="21" font-weight="400" text-anchor="start" letter-spacing="0">IGD from 131,072 reference points   ·   Lower is better</text>
+<polyline points="1008.00,82.00 1069.00,82.00" stroke="#145DC1" stroke-width="3.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1038.00" cy="82.00" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"></circle>
+<text x="1085.00" y="89.00" fill="#102842" font-size="22" font-weight="700" text-anchor="start" letter-spacing="0">NSGA-III</text>
+<polyline points="1233.00,82.00 1294.00,82.00" stroke="#C44B10" stroke-width="3.8" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 6"/>
+<path d="M1263.00 77.30l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"></path>
+<text x="1310.00" y="89.00" fill="#102842" font-size="22" font-weight="700" text-anchor="start" letter-spacing="0">RVEA</text>
+<text x="1397.00" y="137.00" fill="#47617A" font-size="19" font-weight="500" text-anchor="end" letter-spacing="0">Log scales by panel</text>
+<polyline points="40.00,162.00 1400.00,162.00" stroke="#D8E3EC" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="39.00" y="206.00" fill="#102842" font-size="23" font-weight="700" text-anchor="start" letter-spacing="0">DTLZ1</text>
+<polyline points="111.00,406.08 347.00,406.08" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="99.00" y="411.88" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">10⁻³</text>
+<polyline points="111.00,376.32 347.00,376.32" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="99.00" y="382.12" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">2×10⁻³</text>
+<polyline points="111.00,336.97 347.00,336.97" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="99.00" y="342.77" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">5×10⁻³</text>
+<polyline points="111.00,307.20 347.00,307.20" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="99.00" y="313.00" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">0.01</text>
+<polyline points="111.00,277.44 347.00,277.44" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="99.00" y="283.24" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">0.02</text>
+<polyline points="111.00,238.09 347.00,238.09" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="99.00" y="243.89" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">0.05</text>
+<polyline points="111.00,426.00 111.00,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="111.00" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁴</text>
+<polyline points="134.10,426.00 134.10,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="157.20,426.00 157.20,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="180.30,426.00 180.30,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="180.30" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁷</text>
+<polyline points="203.40,426.00 203.40,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="226.50,426.00 226.50,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="249.60,426.00 249.60,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="272.70,426.00 272.70,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="272.70" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²¹</text>
+<polyline points="295.80,426.00 295.80,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="318.90,426.00 318.90,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="342.00,426.00 342.00,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="342.00" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²⁴</text>
+<polyline points="111.00,425.00 342.00,425.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="111.00,348.83 134.10,375.48 157.20,400.39 180.30,405.18 203.40,408.05 226.50,409.66 249.60,410.54 272.70,410.99 295.80,411.22 318.90,411.39 342.00,411.59" stroke="#145DC1" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="111.00,240.41 134.10,323.55 157.20,310.95 180.30,354.88 203.40,354.46 226.50,376.08 249.60,386.08 272.70,398.73 295.80,409.23 318.90,411.31 342.00,411.40" stroke="#C44B10" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 5"/>
+<circle cx="111.00" cy="348.83" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ1 · N = 16,384 · 0.003793487</title></circle>
+<circle cx="134.10" cy="375.48" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ1 · N = 32,768 · 0.002039481</title></circle>
+<circle cx="157.20" cy="400.39" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ1 · N = 65,536 · 0.001141642</title></circle>
+<circle cx="180.30" cy="405.18" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ1 · N = 131,072 · 0.001021258</title></circle>
+<circle cx="203.40" cy="408.05" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ1 · N = 262,144 · 0.0009552824</title></circle>
+<circle cx="226.50" cy="409.66" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ1 · N = 524,288 · 0.0009199846</title></circle>
+<circle cx="249.60" cy="410.54" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ1 · N = 1,048,576 · 0.0009014451</title></circle>
+<circle cx="272.70" cy="410.99" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ1 · N = 2,097,152 · 0.0008919194</title></circle>
+<circle cx="295.80" cy="411.22" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ1 · N = 4,194,304 · 0.0008871563</title></circle>
+<circle cx="318.90" cy="411.39" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ1 · N = 8,388,608 · 0.0008837107</title></circle>
+<circle cx="342.00" cy="411.59" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ1 · N = 16,777,216 · 0.0008797334</title></circle>
+<path d="M111.00 235.71l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ1 · N = 16,384 · 0.04736281</title></path>
+<path d="M134.10 318.85l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ1 · N = 32,768 · 0.006834696</title></path>
+<path d="M157.20 306.25l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ1 · N = 65,536 · 0.00916325</title></path>
+<path d="M180.30 350.18l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ1 · N = 131,072 · 0.003294904</title></path>
+<path d="M203.40 349.76l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ1 · N = 262,144 · 0.003327526</title></path>
+<path d="M226.50 371.38l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ1 · N = 524,288 · 0.002010973</title></path>
+<path d="M249.60 381.38l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ1 · N = 1,048,576 · 0.001593206</title></path>
+<path d="M272.70 394.03l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ1 · N = 2,097,152 · 0.001186739</title></path>
+<path d="M295.80 404.53l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ1 · N = 4,194,304 · 0.0009292608</title></path>
+<path d="M318.90 406.61l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ1 · N = 8,388,608 · 0.0008853062</title></path>
+<path d="M342.00 406.70l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ1 · N = 16,777,216 · 0.000883558</title></path>
+<text x="387.00" y="206.00" fill="#102842" font-size="23" font-weight="700" text-anchor="start" letter-spacing="0">DTLZ2</text>
+<polyline points="459.00,397.27 695.00,397.27" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="447.00" y="403.07" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">2×10⁻⁴</text>
+<polyline points="459.00,349.09 695.00,349.09" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="447.00" y="354.89" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">5×10⁻⁴</text>
+<polyline points="459.00,312.64 695.00,312.64" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="447.00" y="318.44" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">10⁻³</text>
+<polyline points="459.00,276.18 695.00,276.18" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="447.00" y="281.98" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">2×10⁻³</text>
+<polyline points="459.00,426.00 459.00,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="459.00" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁴</text>
+<polyline points="482.10,426.00 482.10,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="505.20,426.00 505.20,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="528.30,426.00 528.30,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="528.30" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁷</text>
+<polyline points="551.40,426.00 551.40,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="574.50,426.00 574.50,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="597.60,426.00 597.60,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="620.70,426.00 620.70,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="620.70" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²¹</text>
+<polyline points="643.80,426.00 643.80,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="666.90,426.00 666.90,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="690.00,426.00 690.00,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="690.00" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²⁴</text>
+<polyline points="459.00,425.00 690.00,425.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="459.00,241.09 482.10,259.42 505.20,277.67 528.30,295.81 551.40,313.82 574.50,331.44 597.60,348.60 620.70,364.87 643.80,380.11 666.90,395.87 690.00,411.59" stroke="#145DC1" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="459.00,240.41 482.10,258.33 505.20,276.06 528.30,293.49 551.40,310.43 574.50,328.20 597.60,343.93 620.70,358.72 643.80,375.49 666.90,391.68 690.00,406.39" stroke="#C44B10" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 5"/>
+<circle cx="459.00" cy="241.09" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ2 · N = 16,384 · 0.003898235</title></circle>
+<circle cx="482.10" cy="259.42" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ2 · N = 32,768 · 0.002751121</title></circle>
+<circle cx="505.20" cy="277.67" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ2 · N = 65,536 · 0.0019443</title></circle>
+<circle cx="528.30" cy="295.81" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ2 · N = 131,072 · 0.001376987</title></circle>
+<circle cx="551.40" cy="313.82" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ2 · N = 262,144 · 0.0009777018</title></circle>
+<circle cx="574.50" cy="331.44" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ2 · N = 524,288 · 0.0006994013</title></circle>
+<circle cx="597.60" cy="348.60" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ2 · N = 1,048,576 · 0.0005046577</title></circle>
+<circle cx="620.70" cy="364.87" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ2 · N = 2,097,152 · 0.0003703609</title></circle>
+<circle cx="643.80" cy="380.11" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ2 · N = 4,194,304 · 0.0002771735</title></circle>
+<circle cx="666.90" cy="395.87" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ2 · N = 8,388,608 · 0.0002054125</title></circle>
+<circle cx="690.00" cy="411.59" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ2 · N = 16,777,216 · 0.0001523439</title></circle>
+<path d="M459.00 235.71l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ2 · N = 16,384 · 0.003948473</title></path>
+<path d="M482.10 253.63l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ2 · N = 32,768 · 0.002808468</title></path>
+<path d="M505.20 271.36l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ2 · N = 65,536 · 0.002004869</title></path>
+<path d="M528.30 288.79l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ2 · N = 131,072 · 0.001439268</title></path>
+<path d="M551.40 305.73l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ2 · N = 262,144 · 0.001042909</title></path>
+<path d="M574.50 323.50l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ2 · N = 524,288 · 0.0007438442</title></path>
+<path d="M597.60 339.23l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ2 · N = 1,048,576 · 0.0005515043</title></path>
+<path d="M620.70 354.02l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ2 · N = 2,097,152 · 0.0004163354</title></path>
+<path d="M643.80 370.79l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ2 · N = 4,194,304 · 0.0003026305</title></path>
+<path d="M666.90 386.98l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ2 · N = 8,388,608 · 0.000222439</title></path>
+<path d="M690.00 401.69l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ2 · N = 16,777,216 · 0.0001681705</title></path>
+<text x="735.00" y="206.00" fill="#102842" font-size="23" font-weight="700" text-anchor="start" letter-spacing="0">DTLZ3</text>
+<polyline points="807.00,392.04 1043.00,392.04" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="795.00" y="397.84" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">5×10⁻³</text>
+<polyline points="807.00,364.40 1043.00,364.40" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="795.00" y="370.20" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">0.01</text>
+<polyline points="807.00,336.75 1043.00,336.75" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="795.00" y="342.55" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">0.02</text>
+<polyline points="807.00,300.20 1043.00,300.20" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="795.00" y="306.00" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">0.05</text>
+<polyline points="807.00,272.56 1043.00,272.56" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="795.00" y="278.36" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">0.1</text>
+<polyline points="807.00,244.91 1043.00,244.91" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="795.00" y="250.71" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">0.2</text>
+<polyline points="807.00,426.00 807.00,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="807.00" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁴</text>
+<polyline points="830.10,426.00 830.10,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="853.20,426.00 853.20,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="876.30,426.00 876.30,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="876.30" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁷</text>
+<polyline points="899.40,426.00 899.40,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="922.50,426.00 922.50,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="945.60,426.00 945.60,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="968.70,426.00 968.70,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="968.70" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²¹</text>
+<polyline points="991.80,426.00 991.80,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1014.90,426.00 1014.90,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1038.00,426.00 1038.00,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1038.00" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²⁴</text>
+<polyline points="807.00,425.00 1038.00,425.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="807.00,376.38 830.10,399.04 853.20,404.29 876.30,407.61 899.40,409.53 922.50,410.58 945.60,411.12 968.70,411.40 991.80,411.56 1014.90,411.56 1038.00,411.59" stroke="#145DC1" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="807.00,240.41 830.10,333.42 853.20,348.28 876.30,350.65 899.40,367.12 922.50,378.77 945.60,383.65 968.70,388.84 991.80,392.37 1014.90,399.11 1038.00,404.67" stroke="#C44B10" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 5"/>
+<circle cx="807.00" cy="376.38" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ3 · N = 16,384 · 0.007405037</title></circle>
+<circle cx="830.10" cy="399.04" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ3 · N = 32,768 · 0.004195564</title></circle>
+<circle cx="853.20" cy="404.29" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ3 · N = 65,536 · 0.00367795</title></circle>
+<circle cx="876.30" cy="407.61" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ3 · N = 131,072 · 0.00338448</title></circle>
+<circle cx="899.40" cy="409.53" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ3 · N = 262,144 · 0.003225099</title></circle>
+<circle cx="922.50" cy="410.58" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ3 · N = 524,288 · 0.003141841</title></circle>
+<circle cx="945.60" cy="411.12" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ3 · N = 1,048,576 · 0.003098852</title></circle>
+<circle cx="968.70" cy="411.40" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ3 · N = 2,097,152 · 0.0030774</title></circle>
+<circle cx="991.80" cy="411.56" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ3 · N = 4,194,304 · 0.003065543</title></circle>
+<circle cx="1014.90" cy="411.56" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ3 · N = 8,388,608 · 0.00306487</title></circle>
+<circle cx="1038.00" cy="411.59" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ3 · N = 16,777,216 · 0.003063257</title></circle>
+<path d="M807.00 235.71l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ3 · N = 16,384 · 0.2238757</title></path>
+<path d="M830.10 328.72l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ3 · N = 32,768 · 0.02174271</title></path>
+<path d="M853.20 343.58l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ3 · N = 65,536 · 0.01497841</title></path>
+<path d="M876.30 345.95l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ3 · N = 131,072 · 0.0141136</title></path>
+<path d="M899.40 362.42l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ3 · N = 262,144 · 0.009340392</title></path>
+<path d="M922.50 374.07l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ3 · N = 524,288 · 0.006973958</title></path>
+<path d="M945.60 378.95l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ3 · N = 1,048,576 · 0.006171757</title></path>
+<path d="M968.70 384.14l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ3 · N = 2,097,152 · 0.005418347</title></path>
+<path d="M991.80 387.67l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ3 · N = 4,194,304 · 0.004959137</title></path>
+<path d="M1014.90 394.41l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ3 · N = 8,388,608 · 0.004188695</title></path>
+<path d="M1038.00 399.97l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ3 · N = 16,777,216 · 0.003643593</title></path>
+<text x="1083.00" y="206.00" fill="#102842" font-size="23" font-weight="700" text-anchor="start" letter-spacing="0">DTLZ4</text>
+<polyline points="1155.00,397.54 1391.00,397.54" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1143.00" y="403.34" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">2×10⁻⁴</text>
+<polyline points="1155.00,349.26 1391.00,349.26" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1143.00" y="355.06" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">5×10⁻⁴</text>
+<polyline points="1155.00,312.73 1391.00,312.73" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1143.00" y="318.53" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">10⁻³</text>
+<polyline points="1155.00,276.20 1391.00,276.20" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1143.00" y="282.00" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">2×10⁻³</text>
+<polyline points="1155.00,426.00 1155.00,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1155.00" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁴</text>
+<polyline points="1178.10,426.00 1178.10,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1201.20,426.00 1201.20,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1224.30,426.00 1224.30,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1224.30" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁷</text>
+<polyline points="1247.40,426.00 1247.40,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1270.50,426.00 1270.50,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1293.60,426.00 1293.60,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1316.70,426.00 1316.70,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1316.70" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²¹</text>
+<polyline points="1339.80,426.00 1339.80,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1362.90,426.00 1362.90,429.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1386.00,426.00 1386.00,432.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1386.00" y="454.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²⁴</text>
+<polyline points="1155.00,425.00 1386.00,425.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1155.00,241.02 1178.10,259.40 1201.20,277.69 1224.30,295.86 1247.40,313.88 1270.50,331.61 1293.60,348.73 1316.70,364.49 1339.80,381.03 1362.90,395.74 1386.00,411.59" stroke="#145DC1" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1155.00,240.41 1178.10,258.36 1201.20,275.94 1224.30,293.26 1247.40,310.85 1270.50,327.40 1293.60,344.29 1316.70,358.57 1339.80,376.12 1362.90,391.76 1386.00,406.78" stroke="#C44B10" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 5"/>
+<circle cx="1155.00" cy="241.02" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ4 · N = 16,384 · 0.003899448</title></circle>
+<circle cx="1178.10" cy="259.40" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ4 · N = 32,768 · 0.002751352</title></circle>
+<circle cx="1201.20" cy="277.69" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ4 · N = 65,536 · 0.001944305</title></circle>
+<circle cx="1224.30" cy="295.86" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ4 · N = 131,072 · 0.001377404</title></circle>
+<circle cx="1247.40" cy="313.88" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ4 · N = 262,144 · 0.0009783364</title></circle>
+<circle cx="1270.50" cy="331.61" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ4 · N = 524,288 · 0.0006989519</title></circle>
+<circle cx="1293.60" cy="348.73" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ4 · N = 1,048,576 · 0.0005050751</title></circle>
+<circle cx="1316.70" cy="364.49" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ4 · N = 2,097,152 · 0.0003744933</title></circle>
+<circle cx="1339.80" cy="381.03" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ4 · N = 4,194,304 · 0.0002736109</title></circle>
+<circle cx="1362.90" cy="395.74" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ4 · N = 8,388,608 · 0.0002069588</title></circle>
+<circle cx="1386.00" cy="411.59" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ4 · N = 16,777,216 · 0.0001532188</title></circle>
+<path d="M1155.00 235.71l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ4 · N = 16,384 · 0.003944317</title></path>
+<path d="M1178.10 253.66l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ4 · N = 32,768 · 0.002806204</title></path>
+<path d="M1201.20 271.24l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ4 · N = 65,536 · 0.002009941</title></path>
+<path d="M1224.30 288.56l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ4 · N = 131,072 · 0.001447063</title></path>
+<path d="M1247.40 306.15l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ4 · N = 262,144 · 0.001036373</title></path>
+<path d="M1270.50 322.70l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ4 · N = 524,288 · 0.0007569888</title></path>
+<path d="M1293.60 339.59l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ4 · N = 1,048,576 · 0.0005494388</title></path>
+<path d="M1316.70 353.87l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ4 · N = 2,097,152 · 0.0004189794</title></path>
+<path d="M1339.80 371.42l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ4 · N = 4,194,304 · 0.00030035</title></path>
+<path d="M1362.90 387.06l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ4 · N = 8,388,608 · 0.0002231852</title></path>
+<path d="M1386.00 402.08l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ4 · N = 16,777,216 · 0.0001678607</title></path>
+<text x="39.00" y="501.00" fill="#102842" font-size="23" font-weight="700" text-anchor="start" letter-spacing="0">DTLZ5</text>
+<polyline points="111.00,690.69 347.00,690.69" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="99.00" y="696.49" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">10⁻⁶</text>
+<polyline points="111.00,654.36 347.00,654.36" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="99.00" y="660.16" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">10⁻⁵</text>
+<polyline points="111.00,618.02 347.00,618.02" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="99.00" y="623.82" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">10⁻⁴</text>
+<polyline points="111.00,581.69 347.00,581.69" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="99.00" y="587.49" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">10⁻³</text>
+<polyline points="111.00,545.35 347.00,545.35" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="99.00" y="551.15" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">0.01</text>
+<polyline points="111.00,721.00 111.00,727.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="111.00" y="749.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁴</text>
+<polyline points="134.10,721.00 134.10,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="157.20,721.00 157.20,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="180.30,721.00 180.30,727.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="180.30" y="749.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁷</text>
+<polyline points="203.40,721.00 203.40,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="226.50,721.00 226.50,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="249.60,721.00 249.60,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="272.70,721.00 272.70,727.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="272.70" y="749.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²¹</text>
+<polyline points="295.80,721.00 295.80,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="318.90,721.00 318.90,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="342.00,721.00 342.00,727.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="342.00" y="749.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²⁴</text>
+<polyline points="111.00,720.00 342.00,720.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="111.00,617.94 134.10,630.56 157.20,641.14 180.30,649.39 203.40,663.51 226.50,670.05 249.60,680.74 272.70,689.91 295.80,698.02 318.90,702.41 342.00,706.59" stroke="#145DC1" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="111.00,535.41 134.10,536.53 157.20,537.45 180.30,538.20 203.40,538.51 226.50,539.13 249.60,539.34 272.70,539.65 295.80,539.88 318.90,539.46 342.00,538.80" stroke="#C44B10" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 5"/>
+<circle cx="111.00" cy="617.94" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ5 · N = 16,384 · 0.0001005259</title></circle>
+<circle cx="134.10" cy="630.56" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ5 · N = 32,768 · 4.519053e-05</title></circle>
+<circle cx="157.20" cy="641.14" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ5 · N = 65,536 · 2.311289e-05</title></circle>
+<circle cx="180.30" cy="649.39" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ5 · N = 131,072 · 1.36967e-05</title></circle>
+<circle cx="203.40" cy="663.51" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ5 · N = 262,144 · 5.599178e-06</title></circle>
+<circle cx="226.50" cy="670.05" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ5 · N = 524,288 · 3.699527e-06</title></circle>
+<circle cx="249.60" cy="680.74" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ5 · N = 1,048,576 · 1.87812e-06</title></circle>
+<circle cx="272.70" cy="689.91" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ5 · N = 2,097,152 · 1.050371e-06</title></circle>
+<circle cx="295.80" cy="698.02" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ5 · N = 4,194,304 · 6.284134e-07</title></circle>
+<circle cx="318.90" cy="702.41" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ5 · N = 8,388,608 · 4.757528e-07</title></circle>
+<circle cx="342.00" cy="706.59" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ5 · N = 16,777,216 · 3.651642e-07</title></circle>
+<path d="M111.00 530.71l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ5 · N = 16,384 · 0.01877526</title></path>
+<path d="M134.10 531.83l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ5 · N = 32,768 · 0.01749523</title></path>
+<path d="M157.20 532.75l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ5 · N = 65,536 · 0.0165079</title></path>
+<path d="M180.30 533.50l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ5 · N = 131,072 · 0.01574176</title></path>
+<path d="M203.40 533.81l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ5 · N = 262,144 · 0.01542906</title></path>
+<path d="M226.50 534.43l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ5 · N = 524,288 · 0.0148377</title></path>
+<path d="M249.60 534.64l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ5 · N = 1,048,576 · 0.0146422</title></path>
+<path d="M272.70 534.95l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ5 · N = 2,097,152 · 0.01435106</title></path>
+<path d="M295.80 535.18l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ5 · N = 4,194,304 · 0.01414681</title></path>
+<path d="M318.90 534.76l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ5 · N = 8,388,608 · 0.014532</title></path>
+<path d="M342.00 534.10l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ5 · N = 16,777,216 · 0.01515412</title></path>
+<text x="387.00" y="501.00" fill="#102842" font-size="23" font-weight="700" text-anchor="start" letter-spacing="0">DTLZ6</text>
+<polyline points="459.00,694.31 695.00,694.31" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="447.00" y="700.11" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">10⁻⁶</text>
+<polyline points="459.00,641.92 695.00,641.92" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="447.00" y="647.72" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">10⁻⁴</text>
+<polyline points="459.00,589.54 695.00,589.54" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="447.00" y="595.34" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">0.01</text>
+<polyline points="459.00,537.16 695.00,537.16" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="447.00" y="542.96" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">1</text>
+<polyline points="459.00,721.00 459.00,727.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="459.00" y="749.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁴</text>
+<polyline points="482.10,721.00 482.10,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="505.20,721.00 505.20,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="528.30,721.00 528.30,727.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="528.30" y="749.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁷</text>
+<polyline points="551.40,721.00 551.40,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="574.50,721.00 574.50,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="597.60,721.00 597.60,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="620.70,721.00 620.70,727.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="620.70" y="749.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²¹</text>
+<polyline points="643.80,721.00 643.80,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="666.90,721.00 666.90,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="690.00,721.00 690.00,727.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="690.00" y="749.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²⁴</text>
+<polyline points="459.00,720.00 690.00,720.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="459.00,582.44 482.10,648.20 505.20,656.38 528.30,664.29 551.40,672.15 574.50,679.69 597.60,687.43 620.70,694.44 643.80,700.10 666.90,703.97 690.00,706.59" stroke="#145DC1" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="459.00,537.13 482.10,537.27 505.20,537.21 528.30,537.41 551.40,536.88 574.50,537.35 597.60,537.47 620.70,537.64 643.80,537.48 666.90,536.73 690.00,535.41" stroke="#C44B10" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 5"/>
+<circle cx="459.00" cy="582.44" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ6 · N = 16,384 · 0.01867441</title></circle>
+<circle cx="482.10" cy="648.20" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ6 · N = 32,768 · 5.760207e-05</title></circle>
+<circle cx="505.20" cy="656.38" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ6 · N = 65,536 · 2.805804e-05</title></circle>
+<circle cx="528.30" cy="664.29" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ6 · N = 131,072 · 1.400275e-05</title></circle>
+<circle cx="551.40" cy="672.15" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ6 · N = 262,144 · 7.012424e-06</title></circle>
+<circle cx="574.50" cy="679.69" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ6 · N = 524,288 · 3.613703e-06</title></circle>
+<circle cx="597.60" cy="687.43" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ6 · N = 1,048,576 · 1.83045e-06</title></circle>
+<circle cx="620.70" cy="694.44" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ6 · N = 2,097,152 · 9.887745e-07</title></circle>
+<circle cx="643.80" cy="700.10" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ6 · N = 4,194,304 · 6.011832e-07</title></circle>
+<circle cx="666.90" cy="703.97" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ6 · N = 8,388,608 · 4.27712e-07</title></circle>
+<circle cx="690.00" cy="706.59" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ6 · N = 16,777,216 · 3.39779e-07</title></circle>
+<path d="M459.00 532.43l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ6 · N = 16,384 · 1.002579</title></path>
+<path d="M482.10 532.57l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ6 · N = 32,768 · 0.9898779</title></path>
+<path d="M505.20 532.51l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ6 · N = 65,536 · 0.99592</title></path>
+<path d="M528.30 532.71l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ6 · N = 131,072 · 0.9778251</title></path>
+<path d="M551.40 532.18l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ6 · N = 262,144 · 1.02498</title></path>
+<path d="M574.50 532.65l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ6 · N = 524,288 · 0.9829463</title></path>
+<path d="M597.60 532.77l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ6 · N = 1,048,576 · 0.9728957</title></path>
+<path d="M620.70 532.94l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ6 · N = 2,097,152 · 0.9586316</title></path>
+<path d="M643.80 532.78l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ6 · N = 4,194,304 · 0.9718752</title></path>
+<path d="M666.90 532.03l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ6 · N = 8,388,608 · 1.038419</title></path>
+<path d="M690.00 530.71l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ6 · N = 16,777,216 · 1.165777</title></path>
+<text x="735.00" y="501.00" fill="#102842" font-size="23" font-weight="700" text-anchor="start" letter-spacing="0">DTLZ7</text>
+<polyline points="807.00,694.10 1043.00,694.10" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="795.00" y="699.90" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">2×10⁻⁴</text>
+<polyline points="807.00,653.46 1043.00,653.46" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="795.00" y="659.26" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">5×10⁻⁴</text>
+<polyline points="807.00,622.72 1043.00,622.72" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="795.00" y="628.52" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">10⁻³</text>
+<polyline points="807.00,591.98 1043.00,591.98" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="795.00" y="597.78" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">2×10⁻³</text>
+<polyline points="807.00,551.35 1043.00,551.35" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="795.00" y="557.15" fill="#47617A" font-size="16.5" font-weight="400" text-anchor="end" letter-spacing="0">5×10⁻³</text>
+<polyline points="807.00,721.00 807.00,727.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="807.00" y="749.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁴</text>
+<polyline points="830.10,721.00 830.10,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="853.20,721.00 853.20,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="876.30,721.00 876.30,727.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="876.30" y="749.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2¹⁷</text>
+<polyline points="899.40,721.00 899.40,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="922.50,721.00 922.50,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="945.60,721.00 945.60,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="968.70,721.00 968.70,727.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="968.70" y="749.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²¹</text>
+<polyline points="991.80,721.00 991.80,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1014.90,721.00 1014.90,724.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1038.00,721.00 1038.00,727.00" stroke="#A4B6C8" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1038.00" y="749.00" fill="#47617A" font-size="17.5" font-weight="500" text-anchor="middle" letter-spacing="0">2²⁴</text>
+<polyline points="807.00,720.00 1038.00,720.00" stroke="#A4B6C8" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="807.00,552.30 830.10,569.05 853.20,585.30 876.30,601.76 899.40,618.46 922.50,634.42 945.60,650.17 968.70,665.66 991.80,679.94 1014.90,693.63 1038.00,706.59" stroke="#145DC1" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="807.00,535.41 830.10,550.82 853.20,566.08 876.30,580.87 899.40,595.51 922.50,608.92 945.60,620.52 968.70,631.80 991.80,642.34 1014.90,651.68 1038.00,661.39" stroke="#C44B10" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="8 5"/>
+<circle cx="807.00" cy="552.30" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ7 · N = 16,384 · 0.004894223</title></circle>
+<circle cx="830.10" cy="569.05" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ7 · N = 32,768 · 0.003354597</title></circle>
+<circle cx="853.20" cy="585.30" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ7 · N = 65,536 · 0.002325257</title></circle>
+<circle cx="876.30" cy="601.76" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ7 · N = 131,072 · 0.001604285</title></circle>
+<circle cx="899.40" cy="618.46" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ7 · N = 262,144 · 0.001101025</title></circle>
+<circle cx="922.50" cy="634.42" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ7 · N = 524,288 · 0.0007681839</title></circle>
+<circle cx="945.60" cy="650.17" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ7 · N = 1,048,576 · 0.0005386068</title></circle>
+<circle cx="968.70" cy="665.66" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ7 · N = 2,097,152 · 0.0003798308</title></circle>
+<circle cx="991.80" cy="679.94" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ7 · N = 4,194,304 · 0.0002752301</title></circle>
+<circle cx="1014.90" cy="693.63" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ7 · N = 8,388,608 · 0.0002021533</title></circle>
+<circle cx="1038.00" cy="706.59" r="5.7" stroke="#145DC1" stroke-width="2.8" fill="white"><title>NSGA-III · DTLZ7 · N = 16,777,216 · 0.0001509277</title></circle>
+<path d="M807.00 530.71l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ7 · N = 16,384 · 0.007161596</title></path>
+<path d="M830.10 546.12l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ7 · N = 32,768 · 0.005059983</title></path>
+<path d="M853.20 561.38l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ7 · N = 65,536 · 0.00358719</title></path>
+<path d="M876.30 576.17l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ7 · N = 131,072 · 0.002569624</title></path>
+<path d="M899.40 590.81l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ7 · N = 262,144 · 0.001847074</title></path>
+<path d="M922.50 604.22l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ7 · N = 524,288 · 0.001365245</title></path>
+<path d="M945.60 615.82l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ7 · N = 1,048,576 · 0.001050885</title></path>
+<path d="M968.70 627.10l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ7 · N = 2,097,152 · 0.0008149357</title></path>
+<path d="M991.80 637.64l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ7 · N = 4,194,304 · 0.0006425201</title></path>
+<path d="M1014.90 646.98l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ7 · N = 8,388,608 · 0.0005205597</title></path>
+<path d="M1038.00 656.69l4.7 4.7 -4.7 4.7 -4.7 -4.7z" fill="#C44B10" stroke="white" stroke-width="0.8"><title>RVEA · DTLZ7 · N = 16,777,216 · 0.0004182221</title></path>
+<rect x="1072.00" y="474.00" width="331.00" height="289.00" fill="#F0F5FA" rx="13"/>
+<text x="1088.00" y="508.00" fill="#102842" font-size="21" font-weight="700" text-anchor="start" letter-spacing="0">At N = 16,777,216</text>
+<text x="1270.00" y="539.00" fill="#145DC1" font-size="17.5" font-weight="700" text-anchor="end" letter-spacing="0">NSGA-III</text>
+<text x="1384.00" y="539.00" fill="#C44B10" font-size="17.5" font-weight="700" text-anchor="end" letter-spacing="0">RVEA</text>
+<polyline points="1089.00,551.00 1384.00,551.00" stroke="#C5D5E5" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1089.00" y="577.00" fill="#47617A" font-size="17.5" font-weight="600" text-anchor="start" letter-spacing="0">DTLZ1</text>
+<text x="1270.00" y="577.00" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">0.00088</text>
+<text x="1384.00" y="577.00" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">0.000884</text>
+<text x="1089.00" y="604.70" fill="#47617A" font-size="17.5" font-weight="600" text-anchor="start" letter-spacing="0">DTLZ2</text>
+<text x="1270.00" y="604.70" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">0.000152</text>
+<text x="1384.00" y="604.70" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">0.000168</text>
+<text x="1089.00" y="632.40" fill="#47617A" font-size="17.5" font-weight="600" text-anchor="start" letter-spacing="0">DTLZ3</text>
+<text x="1270.00" y="632.40" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">0.00306</text>
+<text x="1384.00" y="632.40" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">0.00364</text>
+<text x="1089.00" y="660.10" fill="#47617A" font-size="17.5" font-weight="600" text-anchor="start" letter-spacing="0">DTLZ4</text>
+<text x="1270.00" y="660.10" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">0.000153</text>
+<text x="1384.00" y="660.10" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">0.000168</text>
+<text x="1089.00" y="687.80" fill="#47617A" font-size="17.5" font-weight="600" text-anchor="start" letter-spacing="0">DTLZ5</text>
+<text x="1270.00" y="687.80" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">3.65e−7</text>
+<text x="1384.00" y="687.80" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">0.0152</text>
+<text x="1089.00" y="715.50" fill="#47617A" font-size="17.5" font-weight="600" text-anchor="start" letter-spacing="0">DTLZ6</text>
+<text x="1270.00" y="715.50" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">3.4e−7</text>
+<text x="1384.00" y="715.50" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">1.17</text>
+<text x="1089.00" y="743.20" fill="#47617A" font-size="17.5" font-weight="600" text-anchor="start" letter-spacing="0">DTLZ7</text>
+<text x="1270.00" y="743.20" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">0.000151</text>
+<text x="1384.00" y="743.20" fill="#102842" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">0.000418</text>
+<polyline points="40.00,778.00 1400.00,778.00" stroke="#D8E3EC" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40.00" y="813.00" fill="#102842" font-size="19" font-weight="600" text-anchor="start" letter-spacing="0">Population size N  ·  Log₂ spacing</text>
+<text x="1399.00" y="813.00" fill="#47617A" font-size="18" font-weight="500" text-anchor="end" letter-spacing="0">3 objectives    /    500 variables    /    4,001 generations    /    Seed 2887</text>
+</g>
+</svg>

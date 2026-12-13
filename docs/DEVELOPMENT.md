@@ -112,7 +112,7 @@ upload local builds by hand.
 
 For the 1.0.0 single-GPU figures, use the
 [population study](../tests/benchmark/scaling/README.md). Validate the full
-matrix before rendering the SVG files from `output/summary.csv`.
+matrix before rendering the SVG files from `results/summary.csv`.
 
 For the historical A–D study, read the [benchmark protocol](../tests/benchmark/TEST_PLAN.md) before updating
 results. Keep the GPU, software versions, seeds, initial-population protocol,

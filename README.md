@@ -14,8 +14,13 @@ English | [简体中文](README.zh-CN.md)
 **A million candidates in milliseconds per generation on one GPU.** On DTLZ2
 with 500 decision variables, three objectives and a population capacity of
 **1,048,576**, CUDA-NSGA-III averaged **6.13 ms** per generation and CUDA-RVEA
-**4.11 ms** over 4,001 generations on one RTX PRO 6000 Blackwell. These
-averages use seed 2887 and exclude initialization and result export.
+**4.11 ms** over 4,001 generations on one RTX PRO 6000 Blackwell. The paired measurements below
+cover capacities up to **16,777,216 (2²⁴)** on a single GPU.
+
+**Device memory at 2²⁴.** One FP32 decision matrix occupies **31.25 GiB**.
+The two matrices together take **62.5 GiB**. With workspaces included,
+the largest measured increases in GPU memory across DTLZ1–7 were
+**66.88 GiB** for NSGA-III and **65.53 GiB** for RVEA.
 
 ![Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.9-blue)
@@ -26,7 +31,58 @@ CUDA-MOEA 1.0.0 is the first stable release. Run DTLZ1–7 with `cm.run_dtlz`
 or the standalone CUDA programs. For custom problems, `cm.NSGA3` and
 `cm.RVEA` combine PyTorch operators with [native CUDA problems](docs/NATIVE_PROBLEMS.md).
 
-[Install](#installation) · [Quick start](#quick-start) · [Python API](docs/API.md) · [DTLZ benchmark protocol](tests/benchmark/scaling/README.md)
+[Install](#installation) · [Quick start](#quick-start) · [All measurements](tests/benchmark/scaling/results/README.md) · [Reproduce the study](tests/benchmark/scaling/README.md)
+
+## Single-GPU population scaling
+
+Each run used one RTX PRO 6000 Blackwell, **4,001 generations**, three
+objectives, 500 decision variables and seed 2887. Two algorithms, seven
+problems and eleven population sizes give **154 runs**. Each step on the
+horizontal axis doubles capacity, from 16,384 to 16,777,216.
+
+### Time per generation
+
+Each point is the mean of 4,001 CUDA event intervals, in milliseconds on a
+log scale. Timing starts after initialization and ends at the last generation.
+RVEA uses the same capacity as NSGA-III. Its active count varies with the
+number of occupied reference directions.
+
+![Mean milliseconds per generation by population size for DTLZ1 through DTLZ7](tests/benchmark/scaling/results/runtime.svg)
+
+On DTLZ4 at 2²⁴, the first five generations accounted for 28.3% of the
+NSGA-III loop time. Including them gives a mean of 264 ms per generation
+and a median of 173 ms.
+
+### Final solution quality
+
+Lower IGD means a shorter mean distance from 131,072 points on the analytical
+front to the final nondominated set. Higher HV means the set dominates more
+volume inside the reference box. **Compare HV within each problem.** IGD
+uses a log scale and HV uses a linear scale.
+
+![Final IGD on DTLZ1 through DTLZ7, lower is better](tests/benchmark/scaling/results/igd.svg)
+
+![Final three-dimensional hypervolume on DTLZ1 through DTLZ7, higher is better](tests/benchmark/scaling/results/hv.svg)
+
+Increasing capacity from 2¹⁴ to 2²⁴ reduced IGD on DTLZ2 by a factor of
+25.6 for NSGA-III and 23.5 for RVEA. Gains varied by problem. At 2²⁴,
+RVEA still had an IGD of 1.166 on DTLZ6 and zero HV at (1.1, 1.1, 1.1).
+The [experiment notes](tests/benchmark/scaling/README.md) also report HV
+with a wider reference box.
+
+### Device memory
+
+A single FP32 decision matrix occupies 31.25 GiB at 2²⁴ individuals and
+500 variables. Two matrices occupy 62.5 GiB before workspaces and
+the CUDA context. The chart shows the peak increase in device memory
+sampled by NVML.
+
+![Peak single-GPU memory increase and decision matrix sizes](tests/benchmark/scaling/results/memory.svg)
+
+The largest run evaluates 1,024 times as many offspring per generation as
+the smallest. The fixed generation count shows what that extra work buys.
+One seed cannot estimate variation across seeds. [Download the CSV](tests/benchmark/scaling/results/summary.csv)
+for loop totals, timing percentiles, active counts and full-precision metrics.
 
 ## How large populations fit on one GPU
 
@@ -37,10 +93,8 @@ or the standalone CUDA programs. For custom problems, `cm.NSGA3` and
   grids, nearby directions tighten the search bounds before the usual FP32
   score comparison and deterministic ID tie-break.
 - **Large populations** use wide decision offsets, shared scratch storage
-  and optional single-matrix replay. At 2²⁵ rows and 500 variables, a single
-  FP32 decision matrix occupies 62.5 GiB. Replay evaluates offspring in
-  batches and reconstructs selected offspring from the same random draws,
-  saving a second full matrix.
+  and optional single-matrix replay. Run standalone CUDA executables or
+  access the final objectives through file-backed tensors in Python.
 
 ## Built-in components
 
@@ -70,9 +124,23 @@ The standalone CUDA programs can run without Python or PyTorch.
 
 ## Installation
 
-Build 1.0.0 from this checkout. If you only need the standalone DTLZ
+[PyPI 1.0.0](https://pypi.org/project/cuda-moea/1.0.0/) provides the source distribution.
+The [GitHub Release](https://github.com/youben917/CUDA-MOEA/releases/tag/v1.0.0) also includes a prebuilt CPython 3.11
+wheel for Linux x86-64. Check that your Python, PyTorch and CUDA versions
+are compatible. If you only need the standalone DTLZ
 programs, follow the [CUDA-only build](tests/benchmark/scaling/README.md)
 to skip the PyTorch dependency.
+
+### Install from PyPI
+
+Start with CUDA-enabled PyTorch, CMake, setuptools and wheel installed.
+This example targets compute capability 8.9. See the GPU table below
+for other architectures.
+
+```bash
+CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
+  python -m pip install cuda-moea==1.0.0 --no-build-isolation
+```
 
 ### Install from a source checkout
 
@@ -126,7 +194,7 @@ print(run.active_count, run.objectives.shape, run.mean_ms)
 ```
 
 Switch to `"RVEA"` and a fresh directory to run the other algorithm.
-The composable API below supports
+The charts use this standalone path. The composable API below supports
 custom operators and generation-by-generation control. It has different
 memory requirements and RVEA defaults.
 
@@ -192,7 +260,7 @@ result = algorithm.run()
 | Run built-in problems | [NSGA-III on DTLZ1](examples/nsga3_torch.py) · [RVEA on constrained CSDP](examples/rvea_torch.py) |
 | Customize problems or operators | [PyTorch neural network](examples/python_example.py) · [Native CUDA problems](docs/NATIVE_PROBLEMS.md) |
 | Look up parameters and defaults | [Python API](docs/API.md) |
-| Reproduce the study | [Protocol and metrics](tests/benchmark/scaling/README.md) |
+| Reproduce the study | [Protocol and metrics](tests/benchmark/scaling/README.md) · [All measurements](tests/benchmark/scaling/results/README.md) |
 | Build and validate | [Development guide](docs/DEVELOPMENT.md) · [Evaluation guide](tests/evaluation/README.md) |
 
 ## Upgrading to 1.0.0
