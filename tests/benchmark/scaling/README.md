@@ -7,19 +7,19 @@ English | [简体中文](README.zh-CN.md)
 
 The CUDA-MOEA 1.0.0 study holds the generation count fixed. It asks how
 runtime, device memory and final solution quality change as population
-capacity grows. The 154 measurements cover NSGA-III and RVEA, seven
-unconstrained minimization problems and every power of two from 2¹⁴ to 2²⁴.
+capacity grows. The 168 measurements cover NSGA-III and RVEA, seven
+unconstrained minimization problems and every power of two from 2¹⁴ to 2²⁵.
 Each combination has one run. There is no averaging across seeds.
 
 ## Recreate the figures from the CSV
 
 Run all commands from the repository root. The renderer uses the Python
-standard library, checks the 154 configurations, and writes four standalone
+standard library, checks the 168 configurations, and writes four standalone
 SVG files plus the paired tables. This step needs no GPU.
 
 ```bash
 bench=tests/benchmark/scaling
-python "$bench/plot.py" --max-power 24 "$bench/results/summary.csv" --output "$bench/results"
+python "$bench/plot.py" "$bench/results/summary.csv" --output "$bench/results"
 ```
 
 ## Build the standalone programs
@@ -67,19 +67,18 @@ CUDA_VISIBLE_DEVICES=0 build/cuda_rvea --problem DTLZ2 --N 16384 --exact-N \
 
 Use Linux NVML and `nvidia-smi`. For one GPU, replace `--devices 0 1` with
 `--devices 0`. Make sure the largest case fits before starting a full sweep.
-For a smaller check use `--powers 14 --problems 2`.
-The plot command requires all 154 measurements for this range.
+For a smaller check use `--powers 14 --problems 2` and omit `--require-full`.
+The plot command checks every required algorithm, problem and population size.
 
 ```bash
 bench=tests/benchmark/scaling
 python -m pip install -r "$bench/requirements.txt"
 python "$bench/test_metrics.py" -v
 c++ -O3 -std=c++17 "$bench/front.cpp" -o build/front
-python "$bench/run.py" --bin-dir build --devices 0 1 --powers 14 15 16 17 18 19 20 21 22 23 24 \
-  --output output/dtlz
+python "$bench/run.py" --bin-dir build --devices 0 1 --output output/dtlz
 python "$bench/evaluate.py" output/dtlz --front build/front \
-  --csv output/summary.csv
-python "$bench/plot.py" --max-power 24 output/summary.csv --output output/figures
+  --require-full --csv output/summary.csv
+python "$bench/plot.py" output/summary.csv --output output/figures
 ```
 
 The runner checks for other compute processes, serializes cooperative users
@@ -110,7 +109,7 @@ The study uses the standalone DTLZ path. In particular, the composable
 directions determine the active parent count. The CSV records the number
 of reference directions and final active rows separately from capacity.
 The number of offspring generated per iteration follows capacity. At a fixed
-generation count, the largest run therefore has 1,024 times the offspring
+generation count, the largest run therefore has 2,048 times the offspring
 evaluation budget of the smallest.
 
 The two algorithms were built separately. RVEA uses the adapted-grid
@@ -133,7 +132,7 @@ Compiler, build paths and machine configuration can change the digests.
 - **Memory** is the maximum observed increase over the idle NVML device
   baseline, sampled about every 25 ms throughout the subprocess. It includes
   the CUDA context, pools and workspaces. Short-lived peaks may be missed.
-  At N = 2²⁴ and D = 500 a single decision matrix takes 31.25 GiB. When
+  At N = 2²⁵ and D = 500 a single decision matrix takes 62.5 GiB. When
   supported, the programs switch to a single matrix and replay winners in
   strips if two matrices and workspace would exceed the memory budget.
   `replay` records the path actually used.
@@ -165,10 +164,10 @@ algorithms and capacities.
 
 ## Interpreting selected results
 
-- **Early generations on DTLZ4.** At 2²⁴, NSGA-III reported an initial
-  maximum front index of 1,183,616 with every row assigned. DTLZ4 raises
+- **Early generations on DTLZ4.** At 2²⁵, NSGA-III reported an initial
+  maximum front index of 1,597,834 with every row assigned. DTLZ4 raises
   the angle inputs to the 100th power, concentrating initial objectives
-  near the axes. Generation five alone took 151.39 seconds. The mean
+  near the axes. Generation five alone took 583.44 seconds. The mean
   includes all five early generations and excludes initialization.
 - **Sorting on DTLZ5 and DTLZ6.** The analytical three-objective front
   is an arc. As the population converges, many candidates can occupy the
@@ -177,10 +176,10 @@ algorithms and capacities.
   Both exceeded the 8,192-row limit for the fast path. The general index
   placed all 8,388,608 rows of each set on the first front, matching a CPU
   scan. This check used final survivors only and is excluded from timings.
-- **HV on DTLZ6.** At 2²⁴, RVEA retained 16,139,511 active rows.
-  The shortest objective vector had length 2.1373, above the maximum
+- **HV on DTLZ6.** At 2²⁵, RVEA retained 29,940,222 active rows.
+  The shortest objective vector had length 2.6401, above the maximum
   length of 1.1√3 ≈ 1.9053 inside the reference box. This explains the
-  zero HV. With the reference point extended to (2.2, 2.2, 2.2), HV was 4.09213 for the same
+  zero HV. With the reference point extended to (2.2, 2.2, 2.2), HV was 1.55439 for the same
   RVEA set and 8.53775 for NSGA-III. IGD is independent of this choice.
 
 ## Recorded files

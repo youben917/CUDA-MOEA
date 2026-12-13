@@ -11,16 +11,21 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**A million candidates in milliseconds per generation on one GPU.** On DTLZ2
-with 500 decision variables, three objectives and a population capacity of
-**1,048,576**, CUDA-NSGA-III averaged **6.13 ms** per generation and CUDA-RVEA
-**4.11 ms** over 4,001 generations on one RTX PRO 6000 Blackwell. The paired measurements below
-cover capacities up to **16,777,216 (2²⁴)** on a single GPU.
+**Single-GPU population capacity of 33,554,432 (2²⁵).** Even at this scale,
+the resident decision matrix takes just **62.5 GiB** for 500 FP32 variables
+per candidate. CUDA-NSGA-III and CUDA-RVEA both completed **4,001 generations**
+on each of DTLZ1–7 at this capacity, with three objectives and one
+RTX PRO 6000 Blackwell per run.
 
-**Device memory at 2²⁴.** One FP32 decision matrix occupies **31.25 GiB**.
-The two matrices together take **62.5 GiB**. With workspaces included,
-the largest measured increases in GPU memory across DTLZ1–7 were
-**66.88 GiB** for NSGA-III and **65.53 GiB** for RVEA.
+**Two full decision matrices would take 125 GiB.**
+Both algorithms keep one, reconstruct selected offspring and reuse temporary
+storage. Including workspaces, the largest measured increases in GPU memory
+were **73.98 GiB** for NSGA-III and **71.40 GiB** for RVEA.
+
+On DTLZ2 at **1,048,576** candidates, NSGA-III averaged
+**6.13 ms** per generation and RVEA averaged **4.11 ms**. At 32 times
+the capacity (2²⁵), they averaged **248.04 ms** and **166.49 ms**
+per generation, respectively.
 
 ![Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.9-blue)
@@ -37,21 +42,23 @@ or the standalone CUDA programs. For custom problems, `cm.NSGA3` and
 
 Each run used one RTX PRO 6000 Blackwell, **4,001 generations**, three
 objectives, 500 decision variables and seed 2887. Two algorithms, seven
-problems and eleven population sizes give **154 runs**. Each step on the
-horizontal axis doubles capacity, from 16,384 to 16,777,216.
+problems and twelve population sizes give **168 runs**. Each step on the
+horizontal axis doubles capacity, from 16,384 to 33,554,432.
 
 ### Time per generation
 
 Each point is the mean of 4,001 CUDA event intervals, in milliseconds on a
 log scale. Timing starts after initialization and ends at the last generation.
 RVEA uses the same capacity as NSGA-III. Its active count varies with the
-number of occupied reference directions.
+number of occupied reference directions. For example, on DTLZ7 at 2²⁵,
+RVEA evaluated 33,554,432 offspring per generation and finished with
+6,960,464 active individuals.
 
 ![Mean milliseconds per generation by population size for DTLZ1 through DTLZ7](tests/benchmark/scaling/results/runtime.svg)
 
-On DTLZ4 at 2²⁴, the first five generations accounted for 28.3% of the
-NSGA-III loop time. Including them gives a mean of 264 ms per generation
-and a median of 173 ms.
+On DTLZ4 at 2²⁵, the first five generations accounted for 26.0% of the
+NSGA-III loop time. Including them gives a mean of 1,200 ms per generation
+and a median of 896 ms.
 
 ### Final solution quality
 
@@ -64,22 +71,31 @@ uses a log scale and HV uses a linear scale.
 
 ![Final three-dimensional hypervolume on DTLZ1 through DTLZ7, higher is better](tests/benchmark/scaling/results/hv.svg)
 
-Increasing capacity from 2¹⁴ to 2²⁴ reduced IGD on DTLZ2 by a factor of
-25.6 for NSGA-III and 23.5 for RVEA. Gains varied by problem. At 2²⁴,
-RVEA still had an IGD of 1.166 on DTLZ6 and zero HV at (1.1, 1.1, 1.1).
+Increasing capacity from 2¹⁴ to 2²⁵ reduced IGD on DTLZ2 by a factor of
+35.0 for NSGA-III and 30.7 for RVEA.
+
+**The effect varied by problem.** With this seed and generation budget,
+RVEA's IGD on DTLZ6 rose from 1.166 at 2²⁴ to 1.667 at 2²⁵.
+HV was zero at both sizes with the reference point (1.1, 1.1, 1.1).
 The [experiment notes](tests/benchmark/scaling/README.md) also report HV
 with a wider reference box.
 
 ### Device memory
 
-A single FP32 decision matrix occupies 31.25 GiB at 2²⁴ individuals and
-500 variables. Two matrices occupy 62.5 GiB before workspaces and
-the CUDA context. The chart shows the peak increase in device memory
-sampled by NVML.
+**Double the population with a modest increase in GPU memory.** On DTLZ2,
+doubling capacity from 2²⁴ to 2²⁵ raised peak memory above the idle baseline
+from 66.82 to 69.91 GiB (+4.6%) for NSGA-III and from
+65.53 to 71.37 GiB (+8.9%) for RVEA.
+
+At 2²⁴, two decision matrices occupy 31.25 GiB each. At 2²⁵, one matrix
+holds all 62.5 GiB of resident decisions. The runners fuse offspring
+generation and evaluation for DTLZ2 and process the other problems in
+batches. They replay the same random draws to reconstruct only the selected
+offspring. NVML samples include the CUDA context and temporary workspaces.
 
 ![Peak single-GPU memory increase and decision matrix sizes](tests/benchmark/scaling/results/memory.svg)
 
-The largest run evaluates 1,024 times as many offspring per generation as
+The largest run evaluates 2,048 times as many offspring per generation as
 the smallest. The fixed generation count shows what that extra work buys.
 One seed cannot estimate variation across seeds. [Download the CSV](tests/benchmark/scaling/results/summary.csv)
 for loop totals, timing percentiles, active counts and full-precision metrics.

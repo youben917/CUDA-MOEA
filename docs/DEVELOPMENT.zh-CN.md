@@ -75,7 +75,7 @@ python -m build --sdist
 
 ## 报告维护
 
-1.0.0 的[单卡扩展实验](../tests/benchmark/scaling/README.zh-CN.md)使用独立流程。核验完整的 154 组数据后，从 `results/summary.csv` 重新生成 SVG 图和配对数值表。下文适用于历史 A–D 实验。
+1.0.0 的[单卡扩展实验](../tests/benchmark/scaling/README.zh-CN.md)使用独立流程。核验完整的 168 组数据后，从 `results/summary.csv` 重新生成 SVG 图和配对数值表。下文适用于历史 A–D 实验。
 
 仓库保留用于复核报告的 CSV、图表和生成脚本。更新报告前应先阅读
 [`tests/benchmark/TEST_PLAN.zh-CN.md`](../tests/benchmark/TEST_PLAN.zh-CN.md)，保持 GPU、软件版本、
