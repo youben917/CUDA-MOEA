@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="CUDA-MOEA" width="640">
+  <img src="assets/logo-astra.png" alt="CUDA-MOEA — Ultrafast &amp; Scaling-Up Population" width="724">
 </p>
 
 # CUDA-MOEA
