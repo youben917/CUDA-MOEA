@@ -1,4 +1,9 @@
 <p align="center">
+  <strong>群星在上！</strong><br>
+  感谢 <strong>OPENAI</strong> 和 <strong>TIBO</strong>。
+</p>
+
+<p align="center">
   <img src="assets/logo-astra.png" alt="CUDA-MOEA — Ultrafast &amp; Scaling-Up Population" width="724">
 </p>
 

@@ -1,4 +1,9 @@
 <p align="center">
+  <strong>Astra above!</strong><br>
+  With thanks to <strong>OPENAI</strong> and <strong>TIBO</strong>.
+</p>
+
+<p align="center">
   <img src="assets/logo-astra.png" alt="CUDA-MOEA — Ultrafast &amp; Scaling-Up Population" width="724">
 </p>
 
