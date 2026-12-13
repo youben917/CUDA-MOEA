@@ -3,8 +3,10 @@ name: Release
 # Release pipeline for CUDA-MOEA.
 #
 # Trigger: push a tag named "v<version>", for example:
-#   git tag -a v0.1.0 -m "CUDA-MOEA 0.1.0"
-#   git push origin v0.1.0
+#   git tag -a v1.0.0 -m "CUDA-MOEA 1.0.0"
+#   git push origin v1.0.0
+# To recover from a build infrastructure failure, run this workflow on main
+# with the existing tag. The source stays pinned to the tagged commit.
 #
 # The pipeline:
 #   1. verify-version  — tag must match pyproject.toml, CMakeLists.txt, and
@@ -29,8 +31,18 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and publish (for example v1.0.0)
+        type: string
+        required: true
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
 
 env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
   PYTHON_VERSION: "3.11"
   # Semicolon-separated compute capabilities (CMake list syntax), one wheel
   # per release covering all of them. Keep in sync with the table in README.md.
@@ -42,13 +54,34 @@ permissions:
 jobs:
   verify-version:
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the release commit
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]]
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            git merge-base --is-ancestor "refs/tags/$RELEASE_TAG" HEAD
+            git checkout --detach "refs/tags/$RELEASE_TAG"
+          fi
+          commit=$(git rev-parse HEAD)
+          test "$commit" = "$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")"
+          echo "Building $RELEASE_TAG from $commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
       - name: Check tag matches project versions
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${RELEASE_TAG#v}"
           pyproject=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)
           cmake=$(grep -m1 'project(cuda_moea VERSION' CMakeLists.txt \
             | sed -E 's/.*VERSION ([0-9.]+).*/\1/')
@@ -63,9 +96,13 @@ jobs:
 
   build:
     needs: verify-version
-    runs-on: ubuntu-latest
+    # The CUDA 12.8.1 installer requires libxml2.so.2, absent on Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify-version.outputs.commit }}
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -95,7 +132,7 @@ jobs:
           python -m pip install build setuptools wheel "cmake>=3.24"
 
       - name: Build source distribution
-        run: python -m build --sdist
+        run: python -m build --sdist --no-isolation
 
       # --no-isolation is required: the extension must compile against the
       # same PyTorch it will run with (see docs/DEVELOPMENT.md). Building in
@@ -103,6 +140,7 @@ jobs:
       # the tensor ABI at runtime.
       - name: Build wheel
         env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "4"
           CMAKE_CUDA_ARCHITECTURES: ${{ env.BUILD_CUDA_ARCHS }}
         run: python -m build --wheel --no-isolation
 
@@ -166,4 +204,4 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+        run: gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes
