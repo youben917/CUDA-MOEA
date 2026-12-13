@@ -1,6 +1,8 @@
 #include "cuda_moea/algorithms/nsga3.cuh"
 
 #include <stdexcept>
+
+#include "selection/association_workspace.cuh"
 #include <vector>
 
 #include "cuda_moea/selection/nsga3/kernels/association.cuh"
@@ -14,17 +16,11 @@
 #include "cuda_moea/problem/dtlz/population_adapter.cuh"
 #include "cuda_moea/core/cuda/cuda_utils.cuh"
 #include "cuda_moea/core/context_access.cuh"
+#include "cuda_moea/core/cuda/cuda_reference_index.cuh"
+#include "cuda_moea/core/cuda/cuda_cosine_screen.cuh"
 
 namespace cuda_moea {
 namespace {
-
-PopData make_pop(ConstPopulationView view)
-{
-    PopData pop(view.size, view.dimension);
-    pop.d_pop = const_cast<float*>(view.variables);
-    pop.d_bound = const_cast<float*>(view.bounds);
-    return pop;
-}
 
 PopData make_pop(PopulationView view)
 {
@@ -56,22 +52,14 @@ struct NSGA3EnvironmentSelector::Impl {
     IReferenceDirectionProvider* references = nullptr;
     bool initialized = false;
     bool prepared_once = false;
-    bool switch_to_csr = false;
-    long long pairs_capacity = 0;
-
     DeviceBuffer<int> fronts;
-    DeviceBuffer<long long> domination_count;
+    DeviceBuffer<int> scratch;
     DeviceBuffer<int> assigned_count;
-    DeviceBuffer<int> new_front;
     DeviceBuffer<float> parent_cv_quantized;
 
-    DeviceBuffer<float> mixed_variables;
     DeviceBuffer<float> mixed_cv;
     DeviceBuffer<float> mixed_cv_quantized;
     DeviceBuffer<float> mixed_objectives;
-    DeviceBuffer<int> domination_pairs;
-    DeviceBuffer<std::uint32_t> dominatee_mask;
-    DeviceBuffer<int> dominatee;
     DeviceBuffer<int> mixed_fronts;
     DeviceBuffer<int> prior_mask;
     DeviceBuffer<int> last_mask;
@@ -102,7 +90,6 @@ struct NSGA3EnvironmentSelector::Impl {
         const int n = info.population_size;
         const int mixed_n = 2 * n;
         const int m = info.objective_count;
-        const int d = info.dimension;
         const auto refs = references->view();
         if (!refs.values || refs.count <= 0) {
             throw std::invalid_argument(
@@ -113,32 +100,17 @@ struct NSGA3EnvironmentSelector::Impl {
         const auto stream = ctx.execution_stream();
 
         fronts.allocate(n, pool, stream);
-        domination_count.allocate(1, pool, stream);
+        scratch.allocate(mixed_n, pool, stream);
         assigned_count.allocate(1, pool, stream);
-        new_front.allocate(1, pool, stream);
         if (quantization_enabled(config)) {
             parent_cv_quantized.allocate(n, pool, stream);
             mixed_cv_quantized.allocate(mixed_n, pool, stream);
         }
 
-        mixed_variables.allocate(
-            static_cast<std::size_t>(mixed_n) * d, pool, stream);
         mixed_cv.allocate(mixed_n, pool, stream);
         mixed_objectives.allocate(
             static_cast<std::size_t>(m) * mixed_n, pool, stream);
 
-        pairs_capacity = compute_max_dompairs(
-            mixed_n, config.sparse_ratio);
-        domination_pairs.allocate(
-            static_cast<std::size_t>(2) * pairs_capacity,
-            pool,
-            stream);
-        const int tiles = (mixed_n + WS - 1) / WS;
-        dominatee_mask.allocate(
-            static_cast<std::size_t>(mixed_n) * tiles,
-            pool,
-            stream);
-        dominatee.allocate(mixed_n, pool, stream);
         mixed_fronts.allocate(mixed_n, pool, stream);
         prior_mask.allocate(mixed_n, pool, stream);
         last_mask.allocate(mixed_n, pool, stream);
@@ -222,10 +194,6 @@ void NSGA3EnvironmentSelector::initialize(
         throw std::invalid_argument(
             "The current NSGA-III CUDA backend requires an even population size");
     }
-    if (info.objective_count > MAX_M) {
-        throw std::invalid_argument(
-            "The current NSGA-III CUDA backend supports at most MAX_M objectives");
-    }
     impl_->info = info;
     impl_->references = references;
     impl_->cuda = &cuda;
@@ -242,17 +210,10 @@ void NSGA3EnvironmentSelector::prepare(
     }
 
     auto& ctx = *impl_->cuda;
-    auto& native = detail::ContextAccess::get(ctx);
     const int n = impl_->info.population_size;
     const int m = impl_->info.objective_count;
     const auto pool = ctx.execution_pool();
     const auto stream = ctx.execution_stream();
-
-    const long long capacity = compute_max_dompairs(
-        n, impl_->config.sparse_ratio);
-    DeviceBuffer<int> pairs(
-        static_cast<std::size_t>(2) * capacity, pool, stream);
-    DeviceBuffer<int> dominatee(n, pool, stream);
 
     float* cv = impl_->cv_for_sort(
         population.constraints,
@@ -260,20 +221,9 @@ void NSGA3EnvironmentSelector::prepare(
         impl_->parent_cv_quantized,
         stream);
 
-    run_ndsort_init(
-        native.streams,
-        cv,
-        const_cast<float*>(population.objectives),
-        impl_->fronts.data(),
-        pairs.data(),
-        dominatee.data(),
-        impl_->domination_count.data(),
-        impl_->assigned_count.data(),
-        impl_->new_front.data(),
-        capacity,
-        m,
-        n,
-        pool);
+    rank_implicit_fronts(
+        cv, population.objectives, impl_->fronts.data(), impl_->scratch.data(),
+        impl_->assigned_count.data(), m, n, n, pool, stream);
 
     if (!impl_->prepared_once) {
         get_idpts(
@@ -290,7 +240,7 @@ void NSGA3EnvironmentSelector::select(
     ConstPopulationView parents,
     ConstPopulationView offspring,
     PopulationView next,
-    const GenerationContext& context)
+    const GenerationContext&)
 {
     auto& ctx = *impl_->cuda;
     auto& native = detail::ContextAccess::get(ctx);
@@ -302,15 +252,12 @@ void NSGA3EnvironmentSelector::select(
     const int d = impl_->info.dimension;
     const auto refs = impl_->references->view();
 
-    PopData parent_pop = make_pop(parents);
-    PopData offspring_pop = make_pop(offspring);
+    // Selection uses objective and constraint data only. Gather each surviving
+    // decision row directly from its source, without a 2*N by D concatenation.
     PopData mixed_pop(mixed_n, d);
-    mixed_pop.d_pop = impl_->mixed_variables.data();
-    mixed_pop.d_bound = const_cast<float*>(parents.bounds);
     PopData next_pop = make_pop(next);
 
     ctx.wait_evaluation_on_execution();
-    nsga3::merge_pop(parent_pop, offspring_pop, mixed_pop, d, n, stream);
     nsga3::merge_cv(
         parents.constraints,
         offspring.constraints,
@@ -331,32 +278,21 @@ void NSGA3EnvironmentSelector::select(
         impl_->mixed_cv_quantized,
         stream);
 
-    const int max_front = run_ndsort(
-        cv,
-        impl_->mixed_objectives.data(),
-        impl_->mixed_fronts.data(),
-        impl_->domination_pairs.data(),
-        impl_->dominatee_mask.data(),
-        impl_->dominatee.data(),
-        impl_->domination_count.data(),
-        impl_->assigned_count.data(),
-        impl_->new_front.data(),
-        impl_->pairs_capacity,
-        impl_->switch_to_csr,
-        context.generation,
-        context.max_generations,
-        m,
-        n,
-        stream,
-        pool);
+    const int max_front = rank_implicit_fronts(
+        cv, impl_->mixed_objectives.data(), impl_->mixed_fronts.data(),
+        impl_->scratch.data(), impl_->assigned_count.data(), m, mixed_n, n,
+        pool, stream);
 
-    const NumNDSData sizes = get_nds_mask_size(
-        impl_->mixed_fronts.data(),
-        impl_->prior_mask.data(),
-        impl_->last_mask.data(),
-        max_front,
-        n,
-        stream);
+    const bool packed = mixed_n >= 128;
+    const NumNDSData sizes = packed
+        ? count_packed_fronts(
+              impl_->mixed_fronts.data(), impl_->prior_mask.data(),
+              impl_->last_mask.data(), max_front, n, stream)
+        : get_nds_mask_size(
+              impl_->mixed_fronts.data(), impl_->prior_mask.data(),
+              impl_->last_mask.data(), max_front, n, stream);
+    const bool batched = refs.simplex_h ||
+        detail::batch_association(sizes.N_nds, refs.count);
 
     int* prior_indices = nullptr;
     int* last_indices = nullptr;
@@ -400,20 +336,20 @@ void NSGA3EnvironmentSelector::select(
         niching_random,
         sizes,
         refs.count,
-        m);
-
-    extract_ndsfit_mskidx(
-        impl_->mixed_objectives.data(),
-        impl_->prior_mask.data(),
-        impl_->last_mask.data(),
-        prior_indices,
-        last_indices,
-        nds_indices,
-        nds_objectives,
-        sizes,
         m,
-        n,
-        stream);
+        !refs.cells && !batched,
+        packed);
+
+    if (packed) {
+        gather_packed_fronts(
+            impl_->mixed_objectives.data(), impl_->prior_mask.data(),
+            impl_->last_mask.data(), nds_indices, nds_objectives, n, m, sizes, stream);
+    } else {
+        extract_ndsfit_mskidx(
+            impl_->mixed_objectives.data(), impl_->prior_mask.data(),
+            impl_->last_mask.data(), prior_indices, last_indices, nds_indices,
+            nds_objectives, sizes, m, n, stream);
+    }
 
     get_idpts(
         offspring.objectives,
@@ -428,9 +364,9 @@ void NSGA3EnvironmentSelector::select(
         m,
         stream);
 
-    int* chosen = prior_indices;
+    int* chosen = packed ? nds_indices : prior_indices;
     if (sizes.N_rem > 0) {
-        execute_normalization(
+        const int status = execute_normalization(
             nds_objectives,
             impl_->ideal_current.data(),
             extreme_block_min,
@@ -452,17 +388,27 @@ void NSGA3EnvironmentSelector::select(
             pool,
             stream);
 
-        execute_association(
-            nds_objectives,
-            refs.values,
-            association_block_min,
-            association_block_argmin,
-            association_distance,
-            association_index,
-            refs.count,
-            m,
-            sizes.N_nds,
-            stream);
+        if (status != 0) throw std::invalid_argument("Invalid NSGA-III normalization shape");
+
+        if (refs.cells) {
+            reference_index::assign(
+                refs.cells, refs.values, nds_objectives, association_distance,
+                association_index, refs.count, sizes.N_nds, m, stream);
+        } else if (batched) {
+            execute_large_association(
+                nds_objectives, refs.values, association_distance, association_index,
+                refs.count, m, sizes.N_nds, refs.simplex_h, pool, stream, refs.inverse_scale);
+        } else if (cosine_screen::fits(sizes.N_nds, refs.count, m)) {
+            const auto run = m <= 16 ? cosine_screen::launch<1> :
+                             m <= 32 ? cosine_screen::launch<2> : cosine_screen::launch<3>;
+            run(nds_objectives, refs.values, association_block_min,
+                association_block_argmin, association_distance, association_index,
+                sizes.N_nds, refs.count, m, sizes.N_nds, sizes.N_nds, stream, nullptr);
+        } else {
+            execute_association(
+                nds_objectives, refs.values, association_block_min, association_block_argmin,
+                association_distance, association_index, refs.count, m, sizes.N_nds, stream);
+        }
 
         execute_niching(
             ctx.random_seed(),
@@ -485,7 +431,8 @@ void NSGA3EnvironmentSelector::select(
             n,
             pool,
             stream,
-            false);
+            false,
+            true);
         chosen = impl_->selected_indices.data();
     }
 
@@ -504,7 +451,10 @@ void NSGA3EnvironmentSelector::select(
         d,
         m,
         n,
-        stream);
+        stream,
+        parents.variables,
+        offspring.variables,
+        reinterpret_cast<unsigned*>(impl_->last_mask.data()));
 
     free_dynmem(
         stream,
@@ -527,12 +477,6 @@ void NSGA3EnvironmentSelector::select(
         niche_rank,
         niching_random);
 
-    parent_pop.d_pop = nullptr;
-    parent_pop.d_bound = nullptr;
-    offspring_pop.d_pop = nullptr;
-    offspring_pop.d_bound = nullptr;
-    mixed_pop.d_pop = nullptr;
-    mixed_pop.d_bound = nullptr;
     next_pop.d_pop = nullptr;
     next_pop.d_bound = nullptr;
 }
@@ -560,7 +504,6 @@ NSGA3EnvironmentSelector::result_indices() const noexcept
 void NSGA3EnvironmentSelector::reset()
 {
     impl_->prepared_once = false;
-    impl_->switch_to_csr = false;
 }
 
 } // namespace cuda_moea

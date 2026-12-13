@@ -39,26 +39,13 @@ Python API 提供：
 PyTorch、CUDA Toolkit 和宿主编译器必须 ABI 兼容。建议在目标 PyTorch 环境中构建，
 不要把一个环境生成的 `_C` 扩展复制到另一个 PyTorch 环境。
 
-### 2.2 pip 安装
+### 2.2 从源码安装
 
-从 PyPI 安装最新发布版本：
-
-```bash
-python -m pip install cuda-moea
-```
-
-PyPI 提供源码包，pip 使用本机工具链编译扩展（要求见 2.1 节）。针对完全
-匹配的环境（Linux x86_64、CPython 3.11、CUDA 12.8 版 PyTorch，计算能力
-80、86、89、90、100、120），
-[GitHub Releases](https://github.com/youben917/CUDA-MOEA/releases) 页面附有
-预编译 wheel。
-
-从源码检出安装则在项目根目录执行：
+在已安装 CUDA 版 PyTorch 的环境中，从仓库根目录构建 1.0.0。请根据目标 GPU 修改[架构参数](../README.zh-CN.md#安装)。
 
 ```bash
-cd CUDA-MOEA
 CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
-  pip install . --no-build-isolation
+  python -m pip install . --no-build-isolation
 ```
 
 `89`/`8.9` 应替换为目标 GPU 的计算能力。`--no-build-isolation` 会直接使用当前环境中
@@ -68,7 +55,7 @@ CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
 
 ```bash
 CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
-  pip install -e . --no-build-isolation
+  python -m pip install -e . --no-build-isolation
 ```
 
 ### 2.3 导入与版本
@@ -76,7 +63,7 @@ CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
 ```python
 import cuda_moea as cm
 
-print(cm.__version__)  # 0.2.0
+print(cm.__version__)  # 1.0.0
 ```
 
 ## 3. 最小示例
@@ -101,6 +88,28 @@ print(result.constraints.shape)   # torch.Size([1024])
 
 `NSGA3` 使用 Tournament、SBX、Polynomial、Das-Dennis 和 NSGA-III 环境选择作为默认
 组合；`RVEA` 使用 Random、SBX、Polynomial、Adaptive RVEA 和 RVEA 环境选择。
+
+### 3.1 独立运行 DTLZ
+
+`cm.run_dtlz(algorithm, problem="DTLZ2", *, output_dir, ...)` 会启动包内的 CUDA 子进程，等待完成后返回 `DTLZResult`。算法可选 `"NSGA3"` 或 `"RVEA"`，问题可选 `"DTLZ1"` 至 `"DTLZ7"`。每次运行需指定一个新目录，其余参数的默认值如下。
+
+```python
+result = cm.run_dtlz(
+    "RVEA", "DTLZ2", output_dir="output/rvea-dtlz2",
+    population_size=16384, dimension=500, objectives=3,
+    max_generations=4001, seed=2887, low_memory=False,
+    print_progress=True,
+)
+print(result.capacity, result.reference_count, result.active_count)
+print(result.objectives.shape, result.mean_ms)
+saved = cm.DTLZResult.from_directory(result.directory)
+```
+
+子进程继承 `CUDA_VISIBLE_DEVICES` 并使用第一张可见 GPU。建议在启动 Python 前设置可见设备。父进程占用的显存在子进程运行时仍会保留。种群容量应为不小于目标数的偶数，并满足 `dimension >= objectives`。原生程序会检查索引范围及显存容量。默认在需要且支持时自动启用单矩阵回放。显式指定 `low_memory=True` 需要大种群路径、兼容的打包随机数布局和超过 32 个决策变量。
+
+`directory` 是输出目录的 `Path`。`capacity` 是请求的容量，`reference_count` 是参考方向数，`active_count` 是最终存活个体数。`objectives` 和 `constraints` 是 CPU 上的 FP32 文件映射视图，形状分别为 `(active_count, objectives)`、`(active_count,)`。使用视图期间请保持 `fitness.f32` 完整。该路径不保存决策矩阵。`generation_ms` 是各代 CUDA 事件耗时组成的元组，`mean_ms` 是算术平均值。也可以用 `DTLZResult.from_directory` 打开命令行程序通过 `--output` 生成的目录。
+
+[种群扩展实验](../tests/benchmark/scaling/README.zh-CN.md)使用上述独立程序。独立版 RVEA 固定请求容量，采用 `alpha=5`、自适应更新比例 `0.01`，APD 使用未除以 gamma 的夹角。可组合的 `cm.RVEA` 默认采用 `alpha=2`、更新比例 `0.1` 和 gamma 归一化夹角。需要自定义回调、CUDA 张量视图或决策变量时可使用后者。可组合 API 保留更多矩阵，决策矩阵和合并目标矩阵还受有符号 32 位索引范围限制，能容纳的种群随问题、设备及算子而异。
 
 ## 4. 算法构造 API
 
@@ -322,7 +331,7 @@ ProblemClass(
 | `C1DTLZ1`, `C1DTLZ3` | C1 约束问题 |
 | `C2DTLZ2`, `C2ConvexDTLZ2` | C2 约束问题 |
 | `C3DTLZ1`, `C3DTLZ4` | C3 约束问题 |
-| `CSDP` | 稀疏/约束 problem 路径 |
+| `CSDP` | 约束问题。固定为 7 个变量、3 个目标，默认值与之相同 |
 
 示例：
 
@@ -334,7 +343,7 @@ problem = cm.C1DTLZ1(
 )
 ```
 
-`DTLZProblem` 是这些类共享的基础规格类，通常直接实例化具体问题类即可。
+`DTLZProblem` 是这些类共享的基础规格类，通常直接实例化具体问题类即可。DTLZ 要求决策变量数不小于目标数。`C1DTLZ3` 和 `C2DTLZ2` 的约束半径支持目标数 2、3、5、8、10、15，`C2ConvexDTLZ2` 支持其中除 2 以外的目标数。初始化时会检查这些维度。
 
 ## 9. 内置交配、交叉与变异
 
@@ -435,7 +444,7 @@ cm.NSGA3EnvironmentSelector(
 
 | 参数 | 含义 |
 |---|---|
-| `sparse_ratio` | 非支配排序稀疏路径阈值/比例 |
+| `sparse_ratio` | 为兼容旧代码而保留，取正值。隐式排序无需分配支配对数组 |
 | `cv_bins` | 约束违反量量化 bins，`0` 使用默认/关闭显式量化配置 |
 | `cv_clip_upper` | CV 量化上界 |
 | `cv_log_alpha` | CV 对数量化系数 |
@@ -815,7 +824,8 @@ torch.save({
 | 算法 | `Algorithm`, `NSGA3`, `RVEA`, `AlgorithmBuilder` |
 | 结果 | `Population`, `Result` |
 | CUDA | `CudaConfig` |
-| problem | `PythonProblem`, `DTLZProblem`, `DTLZ1`–`DTLZ7`, `ConvexDTLZ2`, `C1DTLZ1`, `C1DTLZ3`, `C2DTLZ2`, `C2ConvexDTLZ2`, `C3DTLZ1`, `C3DTLZ4`, `CSDP` |
+| 独立 DTLZ 运行 | `run_dtlz`, `DTLZResult` |
+| problem | `NativeProblem`, `PythonProblem`, `DTLZProblem`, `DTLZ1`–`DTLZ7`, `ConvexDTLZ2`, `C1DTLZ1`, `C1DTLZ3`, `C2DTLZ2`, `C2ConvexDTLZ2`, `C3DTLZ1`, `C3DTLZ4`, `CSDP` |
 | 交配 | `RandomMating`, `TournamentMating`, `PythonMating` |
 | 交叉 | `SBX`, `PythonCrossover` |
 | 变异 | `PolynomialMutation`, `NoMutation`, `PythonMutation` |

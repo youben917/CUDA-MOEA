@@ -1,9 +1,8 @@
-
 #include <math_constants.h>
 
 #include "cuda_moea/core/cuda/time_utils.h"
 
-#include <thrust/reduce.h>
+#include <thrust/transform_reduce.h>
 #include <thrust/device_ptr.h>
 #include <thrust/execution_policy.h>
 #include <thrust/iterator/counting_iterator.h>
@@ -12,36 +11,37 @@
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <stdexcept>
 
 #include <cub/cub.cuh>
 
 #include "cuda_moea/core/cuda/cuda_warpreduce.cuh"
 #include "cuda_moea/selection/nsga3/kernels/non_dominated_sort.cuh"
+#include "cuda_moea/core/cuda/cuda_runtime_dominance.cuh"
+#include "cuda_front_zero_3d.cuh"
+#include "cuda_fronts_2d.cuh"
+#include "cuda_front_index.cuh"
+#include "cuda_large_fronts.cuh"
 // ============================================================================================================= //
 namespace {
 
+// Owns a pair of timing events; create_stage_events initializes them and destroy_stage_events releases them.
 struct CudaStageEventPair {
-    cudaEvent_t start = nullptr;
-    cudaEvent_t stop  = nullptr;
+    cudaEvent_t start = nullptr; // scalar - owned stage-start event, null before creation or after release
+    cudaEvent_t stop  = nullptr; // scalar - owned stage-stop event, null before creation or after release
 };
 
-/**
- * MODULE: Create stage timing events.
- * PURPOSE: Initialize a start/stop CUDA event pair for optional timing breakdown.
- */
+// Creates a CUDA start/stop event pair for stage timing.
 inline void create_stage_events(
-    CudaStageEventPair& ev  // update: struct - CUDA event pair to initialize
+    CudaStageEventPair& ev  // update: object - CUDA event pair to initialize
 ) {
     CUDA_CHECK(cudaEventCreate(&ev.start));
     CUDA_CHECK(cudaEventCreate(&ev.stop));
 }
 
-/**
- * MODULE: Destroy stage timing events.
- * PURPOSE: Release a CUDA event pair and reset handles to nullptr.
- */
+// Destroys the owned timing events and clears both handles.
 inline void destroy_stage_events(
-    CudaStageEventPair& ev  // update: struct - CUDA event pair to destroy/reset
+    CudaStageEventPair& ev  // update: object - CUDA event pair to destroy/reset
 ) {
     if (ev.stop)  cudaEventDestroy(ev.stop);
     if (ev.start) cudaEventDestroy(ev.start);
@@ -49,77 +49,71 @@ inline void destroy_stage_events(
     ev.stop  = nullptr;
 }
 
-/**
- * MODULE: Record stage start event.
- * PURPOSE: Record the start marker for a timed stage on the given stream.
- */
+// Records the stage start marker on the supplied CUDA stream.
 inline void stage_record_start(
-    const CudaStageEventPair& ev,  // input: struct - CUDA event pair containing start event
-    cudaStream_t stream            // input: handle - CUDA execution stream
+    const CudaStageEventPair& ev,  // input: object - CUDA event pair containing start event
+    cudaStream_t stream            // input: scalar - CUDA stream ordering all queued work
 ) {
     CUDA_CHECK(cudaEventRecord(ev.start, stream));
 }
 
-/**
- * MODULE: Record stage stop event.
- * PURPOSE: Record the stop marker for a timed stage on the given stream.
- */
+// Records the stage stop marker on the supplied CUDA stream.
 inline void stage_record_stop(
-    const CudaStageEventPair& ev,  // input: struct - CUDA event pair containing stop event
-    cudaStream_t stream            // input: handle - CUDA execution stream
+    const CudaStageEventPair& ev,  // input: object - CUDA event pair containing stop event
+    cudaStream_t stream            // input: scalar - CUDA stream ordering all queued work
 ) {
     CUDA_CHECK(cudaEventRecord(ev.stop, stream));
 }
 
-/**
- * MODULE: Measure stage duration.
- * PURPOSE: Return elapsed milliseconds between a recorded start/stop event pair.
- */
+// Measures elapsed GPU time between completed event markers.
+// return: scalar - elapsed GPU milliseconds
 inline float stage_elapsed_ms(
-    const CudaStageEventPair& ev  // input: struct - CUDA event pair with recorded timestamps
+    const CudaStageEventPair& ev  // input: object - CUDA event pair with recorded timestamps
 ) {
     float ms = 0.0f;
     CUDA_CHECK(cudaEventElapsedTime(&ms, ev.start, ev.stop));
     return ms;
 }
 
-/**
- * MODULE: Read boolean env flag.
- * PURPOSE: Treat non-empty and non-'0' environment values as enabled.
- */
+// Reads an environment flag, treating missing, empty, and zero-prefixed values as disabled.
+// return: scalar - whether the environment value enables the flag
 inline bool env_flag_enabled(
-    const char* name  // input: cstr - environment variable name
+    const char* name  // input: object - host null-terminated environment-variable name
 ) {
     const char* value = std::getenv(name);
     return (value && value[0] != '\0' && value[0] != '0');
 }
 
-/**
- * MODULE: Cache front-propagation timing switch.
- * PURPOSE: Lazily read `ASAP_NDSORT_FRONT_PROP_TIMING` once and reuse the result.
- */
+// Caches the environment switch controlling front-propagation timing.
+// return: scalar - cached timing-enabled flag
 inline bool front_prop_timing_enabled() {
     static int enabled = -1;
     if (enabled < 0) {
-        enabled = env_flag_enabled("ASAP_NDSORT_FRONT_PROP_TIMING") ? 1 : 0;
+        enabled = env_flag_enabled("CUDA_MOEA_NDSORT_FRONT_PROP_TIMING") ? 1 : 0;
     }
     return (enabled != 0);
 }
 
-/**
- * MODULE: Front-propagation path heuristic state.
- * PURPOSE: Share the latest propagation `iter_count` between init sorting and iterative sorting.
- */
+// Use the same edge-free path at initialization, CV activation and
+// selection. Infeasible rows can otherwise require all unordered pairs.
+inline bool use_spatial_rank(int m, int n, bool allow_spatial) {
+    return use_large_fronts(n) || (allow_spatial && m == 3 && n >= 16384 && !ndsort_propagation_requested());
+}
+
+// MODULE: Front-propagation path heuristic state.
+// PURPOSE: Share the latest propagation `iter_count` between init sorting and iterative sorting.
 constexpr int FRONT_PROP_COO_QUEUE_ACTIVATE_ITER = 25;
 constexpr int FRONT_PROP_CSR_QUEUE_ACTIVATE_ITER = 30;
 static bool g_use_csr_queue_front_prop = true;
 static int  g_prev_front_prop_iter_count = -1;
 
+// Resets propagation history and selects the CSR queue as the initial path.
 inline void reset_front_prop_path_heuristic_state() {
     g_use_csr_queue_front_prop = true;
     g_prev_front_prop_iter_count = -1;
 }
 
+// Chooses a propagation path using separate low and high iteration thresholds.
 inline void apply_front_prop_path_hysteresis() {
     if (g_prev_front_prop_iter_count >= FRONT_PROP_CSR_QUEUE_ACTIVATE_ITER) {
         g_use_csr_queue_front_prop = true;
@@ -129,6 +123,7 @@ inline void apply_front_prop_path_hysteresis() {
     }
 }
 
+// Records the last propagation iteration count and applies path hysteresis.
 inline void update_front_prop_path_heuristic_from_iter_count(
     int iter_count  // input: scalar - observed front propagation iteration count
 ) {
@@ -136,188 +131,338 @@ inline void update_front_prop_path_heuristic_from_iter_count(
     apply_front_prop_path_hysteresis();
 }
 
-} // namespace
-// ============================================================================================================= //
-/**
- * MODULE: Shared-memory objective padding helper.
- * PURPOSE: Pad even objective counts by +1 to reduce bank conflicts.
- */
+// A lane owns one target. Each block shares 32 candidate dominators across
+// all its targets, building an incoming edge mask in each lane's registers.
+constexpr int dominance_threads = 128;
+
 template<int M>
-constexpr int padded_M() {
-    // Only pad if M is even; odd M is already optimal
-    return (M % 2 == 0) ? (M + 1) : M;
-}
-// ============================================================================================================= //
-/**
- * MODULE: Constraint-dominance pair generation kernel (COO).
- * PURPOSE: Build `(p, q)` dominance pairs from fitness/CV data using warp-tiled comparison.
- * NOTES: Uses padded shared-memory tiles, branch-light dominance checks, and ballot-based pair compaction.
- */
-// ============================================================================================================= //
-template<int M = 3, int WPB = 6>
-__global__ void constraint_domination_pairs_kernel(
-    const float* __restrict__ d_mixcv,   // input: (N_mix,) - constraint violations
-    const float* __restrict__ d_mixfv,   // input: (M, N_mix) - objective values
-    int* __restrict__ d_dompairs,        // output: (2 * PAIRS_CAP,) - COO pairs written as `int2(p, q)`
-    long long* __restrict__ d_dom_cnt,   // output: (1,) - total pair count (64-bit)
-    int N_mix,                           // input: scalar - population size
-    long long PAIRS_CAP)                 // input: scalar - pair buffer capacity
+__device__ __forceinline__ unsigned pareto_dominators(
+    const float (&source_fv)[M][WS], const float (&target_fv)[M])
 {
-    constexpr uint32_t FMASK = 0xFFFFFFFFu;
-    constexpr int M_PAD = padded_M<M>();
-    
-    const int N_tiles = (N_mix + WS - 1) / WS;
-    const int TOT_TILES = N_tiles * N_tiles;
-    const int tidx = threadIdx.x;
-    const int warp_idx = tidx / WS;
-    const int lane_idx = tidx % WS;
-    
-    __shared__ float s_tiles_p[WPB][WS][M_PAD];
-    __shared__ float s_tiles_q[WPB][WS][M_PAD];
-    __shared__ uint32_t s_mask[WPB][WS];
-    
-    const int tile_base = blockIdx.x * WPB + warp_idx;
-    const int stride = gridDim.x * WPB;
-    
-    for (int tile_idx = tile_base; tile_idx < TOT_TILES; tile_idx += stride) {
-        const int tile_row = tile_idx / N_tiles;
-        const int tile_col = tile_idx % N_tiles;
-        const int tile_p_base = tile_row * WS;
-        const int tile_q_base = tile_col * WS;
-        
-        const int glb_p = tile_p_base + lane_idx;
-        const int glb_q = tile_q_base + lane_idx;
-        
-        const float cv_q = (glb_q < N_mix) ? __ldg(&d_mixcv[glb_q]) : CUDART_INF_F;
-        const float cv_p_reg = (glb_p < N_mix) ? __ldg(&d_mixcv[glb_p]) : CUDART_INF_F;
-        
+    unsigned mask = 0;
+    #pragma unroll
+    for (int r = 0; r < WS; ++r) {
+        bool no_worse = true;
+        bool better = false;
         #pragma unroll
         for (int m = 0; m < M; ++m) {
-            s_tiles_p[warp_idx][lane_idx][m] = (glb_p < N_mix) ? __ldg(&d_mixfv[m * N_mix + glb_p]) : CUDART_INF_F;
-            s_tiles_q[warp_idx][lane_idx][m] = (glb_q < N_mix) ? __ldg(&d_mixfv[m * N_mix + glb_q]) : CUDART_INF_F;
+            const float a = source_fv[m][r];
+            no_worse &= a <= target_fv[m];
+            better |= a < target_fv[m];
         }
-        __syncwarp();
-        
-        const bool q_feas = (cv_q == FEASIBLE_CV);
-        int dom_cnt = 0;
-        
+        if (no_worse && better) mask |= 1u << r;
+    }
+    return mask;
+}
+
+template<int M>
+__device__ __forceinline__ unsigned tiled_dominators(
+    const float* cv, const float* fv, int N)
+{
+    constexpr unsigned full_warp = 0xffffffffu;
+    __shared__ float source_fv[M][WS];
+    __shared__ float source_cv[WS];
+    __shared__ unsigned source_feasible;
+    const int first_source = blockIdx.y * WS;
+    const int tid = threadIdx.x;
+    const int lane = tid % WS;
+    if (tid < WS) {
+        const int src = first_source + lane;
+        const float c = src < N ? cv[src] : 0.0f;
+        source_cv[lane] = c;
+        const unsigned feasible = __ballot_sync(full_warp, c == FEASIBLE_CV);
+        if (lane == 0) source_feasible = feasible;
         #pragma unroll
-        for (int bmsk_idx = 0; bmsk_idx < WS; ++bmsk_idx) {
-            const int glb_row = tile_p_base + bmsk_idx;
-            const int glb_col = tile_q_base + lane_idx;
-            const bool lane_valid = (glb_row < N_mix) && (glb_col < N_mix) && (glb_row != glb_col);
-            
-            const float cv_p = __shfl_sync(FMASK, cv_p_reg, bmsk_idx);
-            // Feasibility remains strict-zero. Tiny cv_fpb numerical residue
-            // should be absorbed in the evaluator/kernel path, not here.
-            const bool p_feas = (cv_p == FEASIBLE_CV);
-            
-            // Case 1: P feasible, Q infeasible → P dominates
-            const bool fs_dom = p_feas & !q_feas;
-            
-            // Case 2: Both infeasible → smaller CV wins
-            const bool cv_dom = !p_feas & !q_feas & (cv_p < cv_q);
-            
-            // Case 3: Both feasible → Pareto dominance
-            const bool need_fv = p_feas & q_feas;
-            
-            bool lane_nw = lane_valid;
-            bool lane_sb = false;
-            
-            #pragma unroll
-            for (int m = 0; m < M; ++m) {
-                const float pv = s_tiles_p[warp_idx][bmsk_idx][m];
-                const float qv = s_tiles_q[warp_idx][lane_idx][m];
-                const bool nw_step = (pv <= qv);
-                const bool sb_step = (pv < qv);
-                
-                lane_nw &= (nw_step | !need_fv);
-                lane_sb |= (sb_step & need_fv);
-            }
-            
-            const bool fv_dom = need_fv & lane_nw & lane_sb;
-            
-            // Final decision: P dominates Q if any case is true
-            const bool lane_dom = lane_valid & (fs_dom | cv_dom | fv_dom);
-            const uint32_t p_dom_q = __ballot_sync(FMASK, lane_dom);
-            
-            if (lane_idx == 0) {
-                s_mask[warp_idx][bmsk_idx] = p_dom_q;
-            }
-            dom_cnt += __popc(p_dom_q);
-        }
-        
-        if (dom_cnt == 0) continue;
-        
-        ull output_base = 0ULL;
-        if (lane_idx == 0) {
-            output_base = atomicAdd(reinterpret_cast<ull*>(d_dom_cnt), static_cast<ull>(dom_cnt));
-        }
-        output_base = __shfl_sync(FMASK, output_base, 0);
-        
-        int bitmask_offset = 0;
-        for (int bmsk_idx = 0; bmsk_idx < WS; ++bmsk_idx) {
-            const uint32_t bitmask = s_mask[warp_idx][bmsk_idx];
-            const int bits_cnt = __popc(bitmask);
-            if (bits_cnt == 0) continue;
-            
-            const int glb_row = tile_p_base + bmsk_idx;
-            const int glb_col = tile_q_base + lane_idx;
-            
-            const uint32_t lane_bitmask = 1u << lane_idx;
-            if (bitmask & lane_bitmask) {
-                const uint32_t ps_mask = bitmask & (lane_bitmask - 1u);
-                const int lane_offset = __popc(ps_mask);
-                const int output_offset = bitmask_offset + lane_offset;
-                const ull dompairs_idx = output_base + static_cast<ull>(output_offset);
-                
-                if (dompairs_idx < static_cast<ull>(PAIRS_CAP)) {
-                    reinterpret_cast<int2*>(d_dompairs)[static_cast<size_t>(dompairs_idx)] = make_int2(glb_row, glb_col);
-                }
-            }
-            bitmask_offset += bits_cnt;
+        for (int m = 0; m < M; ++m) {
+            source_fv[m][lane] = src < N ? fv[m * N + src] : 0.0f;
         }
     }
+    __syncthreads();
+    const int target = blockIdx.x * blockDim.x + tid;
+    if (target - lane >= N) return 0;  // only whole warps can exit before the scan
+    const float target_cv = target < N ? cv[target] : 0.0f;
+    float target_fv[M];
+    #pragma unroll
+    for (int m = 0; m < M; ++m) {
+        target_fv[m] = target < N ? fv[m * N + target] : 0.0f;
+    }
+
+    unsigned mask;
+    if (target_cv == FEASIBLE_CV) {
+        mask = source_feasible ? pareto_dominators(source_fv, target_fv) & source_feasible : 0;
+    } else {
+        mask = source_feasible;
+        #pragma unroll
+        for (int r = 0; r < WS; ++r) {
+            if (source_cv[r] < target_cv) mask |= 1u << r;
+        }
+    }
+    const int valid_sources = min(WS, N - first_source);
+    mask &= full_warp >> (WS - valid_sources);
+    if (target >= N) mask = 0;
+
+    return mask;
 }
+
+template<int M, bool EmitPairs, bool CountIncoming = false>
+__global__ void constraint_dominance_kernel(
+    const float* __restrict__ cv,      // (N,) constraint violations
+    const float* __restrict__ fv,      // (M, N) objective-major fitness
+    int2* __restrict__ pairs,          // COO (dominator, dominatee)
+    ll* __restrict__ pair_count,       // total edges discovered, including overflow
+    ll capacity,                       // available COO slots
+    uint32_t* __restrict__ incoming,   // (N, ceil(N / WS)) packed dominators
+    int N, int* incoming_counts = nullptr, int objectives = M)
+{
+    constexpr unsigned full_warp = 0xffffffffu;
+    const int tid = threadIdx.x;
+    const int lane = tid % WS;
+    const int target = blockIdx.x * blockDim.x + tid;
+    const int first_source = blockIdx.y * WS;
+    unsigned mask;
+    if constexpr (M == 0)
+        mask = runtime_dominators(cv, fv, N, N, objectives, target, first_source);
+    else
+        mask = tiled_dominators<M>(cv, fv, N);
+    if (target - lane >= N) return;
+
+    if constexpr (EmitPairs) {
+        // One reservation per nonempty warp. The scan gives each target its own range.
+        if (!__any_sync(full_warp, mask != 0)) return;
+        const int count = __popc(mask);
+        int prefix = count;
+        #pragma unroll
+        for (int delta = 1; delta < WS; delta *= 2) {
+            const int prev = __shfl_up_sync(full_warp, prefix, delta);
+            if (lane >= delta) prefix += prev;
+        }
+        const int total = __shfl_sync(full_warp, prefix, WS - 1);
+        ull base = 0;
+        if (lane == WS - 1) base = atomicAdd(reinterpret_cast<ull*>(pair_count), static_cast<ull>(prefix));
+        base = __shfl_sync(full_warp, base, WS - 1);
+        if (base >= static_cast<ull>(capacity)) return;
+        if constexpr (CountIncoming) {
+            // The lane owns a contiguous reservation. Count exactly its edges that
+            // fit, including a partially stored target at the COO capacity boundary.
+            const ull start = base + prefix - count;
+            if (count && start < static_cast<ull>(capacity)) {
+                const int stored = static_cast<int>(min(static_cast<ull>(count),
+                                                        static_cast<ull>(capacity) - start));
+                atomicAdd(&incoming_counts[target], stored);
+            }
+        }
+        // Sparse tiles can write their few edges directly.
+        if (total <= WS) {
+            ull pos = base + prefix - count;
+            while (mask && pos < static_cast<ull>(capacity)) {
+                pairs[pos++] = make_int2(first_source + __ffs(mask) - 1, target);
+                mask &= mask - 1;
+            }
+            return;
+        }
+        // Compact dense tiles into warp-local scratch for contiguous global stores.
+        __shared__ unsigned staged[dominance_threads / WS][WS * WS];
+        unsigned* warp_pairs = staged[tid / WS];
+        int idx = prefix - count;
+        while (mask) {
+            warp_pairs[idx++] = (__ffs(mask) - 1) * WS + lane;
+            mask &= mask - 1;
+        }
+        __syncwarp();
+        for (int i = lane; i < total && base + i < static_cast<ull>(capacity); i += WS) {
+            const unsigned edge = warp_pairs[i];
+            pairs[base + i] = make_int2(first_source + edge / WS, target - lane + edge % WS);
+        }
+    } else if (target < N) {
+        incoming[static_cast<size_t>(target) * gridDim.y + blockIdx.y] = mask;
+    }
+}
+
+// IEEE ordered keys are monotone on all comparable floats (including
+// signed zero). Once all source coordinates are <= the target, strict
+// dominance is equivalent to a smaller key sum. 64 terms fit in 38 bits.
+// Reuse the rank and live-set arrays until the graph has been built.
+__global__ void sum_objective_keys(const float* fv, int* low, int* high, int n, int m) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    ull sum = 0;
+    for (int k = 0; k < m; ++k) sum += front_zero_3d::ordered_key(fv[k * n + i]);
+    low[i] = static_cast<int>(sum);
+    high[i] = static_cast<int>(sum >> 32);
+}
+
+// A group of 32 targets owns a contiguous slab of the graph. Store the
+// source-word dimension between group and lane for coalesced writes and reads.
+template<int Fixed>
+__global__ void build_front_graph(const float* cv, const float* fv, unsigned* graph,
+                                  const int* low, const int* high, int n, int m) {
+    const int target = blockIdx.x * blockDim.x + threadIdx.x;
+    const int word = blockIdx.y;
+    const int lane = threadIdx.x % WS;
+    if constexpr (Fixed) {
+        graph[(target / WS) * n + word * WS + lane] = tiled_dominators<Fixed>(cv, fv, n);
+        return;
+    }
+    constexpr int rows_count = 64;
+    __shared__ float rows[rows_count][WS];
+    __shared__ float violations[WS];
+    __shared__ int keys_lo[WS], keys_hi[WS];
+    const int source = word * WS + lane;
+    if (threadIdx.x < WS) {
+        violations[lane] = cv[source];
+        keys_lo[lane] = low[source];
+        keys_hi[lane] = high[source];
+    }
+    for (int k = threadIdx.x / WS; k < (m + 7) / 8 * 8; k += blockDim.x / WS) {
+        const int row = (k & 1) ? m - 1 - k / 2 : k / 2;
+        rows[k][lane] = k < m ? fv[row * n + source] : 0.f;
+    }
+    __syncthreads();
+    const float c = cv[target];
+    unsigned mask = 0;
+    if (c != FEASIBLE_CV) {
+        #pragma unroll
+        for (int r = 0; r < WS; ++r)
+            if (violations[r] == FEASIBLE_CV || violations[r] < c) mask |= 1u << r;
+    } else {
+        const int lo = low[target], hi = high[target];
+        #pragma unroll
+        for (int r = 0; r < WS; ++r)
+            if (violations[r] == FEASIBLE_CV && (keys_lo[r] != lo || keys_hi[r] != hi)) mask |= 1u << r;
+        // Check both ends early. A rejected source cannot re-enter the mask.
+        for (int k = 0; k < m && mask; k += 8) {
+            float x[8];
+            #pragma unroll
+            for (int j = 0; j < 8; ++j) {
+                const int a = k + j;
+                const int row = (a & 1) ? m - 1 - a / 2 : a / 2;
+                x[j] = a < m ? fv[row * n + target] : CUDART_INF_F;
+            }
+            unsigned le = 0;
+            #pragma unroll
+            for (int r = 0; r < WS; ++r) {
+                bool ok = true;
+                #pragma unroll
+                for (int j = 0; j < 8; ++j) ok &= rows[k + j][r] <= x[j];
+                if (ok) le |= 1u << r;
+            }
+            mask &= le;
+        }
+    }
+    graph[(target / WS) * n + word * WS + lane] = mask;
+}
+
+// Intersect each incoming row with the same immutable live set. The next
+// stage reads a separate bitmap, so a front cannot release its successors
+// during its own launch. Rank -1 denotes a row beyond the selection cutoff.
+template<bool First>
+__global__ void peel_front(const unsigned* graph, const unsigned* live, unsigned* next,
+                           int* fronts, int* assigned, ll* edges, int rank, int n) {
+    constexpr int warps = 8;
+    __shared__ unsigned partial[warps][WS];
+    const int group = blockIdx.x, lane = threadIdx.x % WS, warp = threadIdx.x / WS;
+    const int target = group * WS + lane;
+    const unsigned active = First ? ~0u : live[group];
+    if (!active) {
+        if (!threadIdx.x) next[group] = 0;
+        return;
+    }
+    unsigned incoming = 0;
+    for (int w = warp; w < n / WS; w += warps) {
+        unsigned bits = graph[group * n + w * WS + lane];
+        if constexpr (First) incoming += __popc(bits);
+        else incoming |= bits & live[w];
+    }
+    partial[warp][lane] = incoming;
+    __syncthreads();
+    if (warp) return;
+    #pragma unroll
+    for (int i = 1; i < warps; ++i) {
+        if constexpr (First) incoming += partial[i][lane];
+        else incoming |= partial[i][lane];
+    }
+    const unsigned released = active & __ballot_sync(0xffffffffu, !incoming);
+    if constexpr (First) {
+        unsigned count = incoming;
+        for (int d = WS / 2; d; d /= 2) count += __shfl_down_sync(0xffffffffu, count, d);
+        if (!lane) atomicAdd(reinterpret_cast<ull*>(edges), static_cast<ull>(count));
+        fronts[target] = incoming ? -1 : 0;
+    } else if (released & (1u << lane)) {
+        fronts[target] = rank;
+    }
+    if (!lane) {
+        next[group] = active ^ released;
+        atomicAdd(assigned, __popc(released));
+    }
+}
+
+static int rank_front_graph(const float* cv, const float* fv, int* fronts, unsigned* graph,
+                            int* scratch, ll* edges, int* assigned, int m, int n, int needed,
+                            cudaMemPool_t pool, cudaStream_t stream) {
+    if (n >= 4096 && n % 512 == 0) {
+        const int rank = front_index::rank(cv, fv, fronts, graph, scratch, edges, assigned, m, n, needed, pool, stream);
+        if (rank >= 0) return rank;
+    }
+    if (m > 9) sum_objective_keys<<<n / dominance_threads, dominance_threads, 0, stream>>>(fv, fronts, scratch, n, m);
+    CUDA_CHECK(cudaGetLastError());
+    const dim3 grid(n / dominance_threads, n / WS);
+    switch (m) {
+#define BUILD_GRAPH(K) case K: build_front_graph<K><<<grid, dominance_threads, 0, stream>>>(cv, fv, graph, fronts, scratch, n, m); break
+        BUILD_GRAPH(4);
+        BUILD_GRAPH(5);
+        BUILD_GRAPH(6);
+        BUILD_GRAPH(7);
+        BUILD_GRAPH(8);
+        BUILD_GRAPH(9);
+#undef BUILD_GRAPH
+        default: build_front_graph<0><<<grid, dominance_threads, 0, stream>>>(cv, fv, graph, fronts, scratch, n, m);
+    }
+    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(cudaMemsetAsync(edges, 0, sizeof(ll), stream));
+    CUDA_CHECK(cudaMemsetAsync(assigned, 0, sizeof(int), stream));
+    auto* live = reinterpret_cast<unsigned*>(scratch);
+    auto* next = live + n / WS;
+    int count = 0;
+    for (int rank = 0; rank < n; ++rank) {
+        if (!rank)
+            peel_front<true><<<n / WS, 256, 0, stream>>>(graph, live, next, fronts, assigned, edges, rank, n);
+        else
+            peel_front<false><<<n / WS, 256, 0, stream>>>(graph, live, next, fronts, assigned, edges, rank, n);
+        CUDA_CHECK(cudaGetLastError());
+        CUDA_CHECK(cudaMemcpyAsync(&count, assigned, sizeof(int), cudaMemcpyDeviceToHost, stream));
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        if (count >= needed) return rank;
+        std::swap(live, next);
+    }
+    throw std::runtime_error("non-dominated sorting failed to release the requested population");
+}
+
+} // namespace
 // ============================================================================================================= //
-/**
- * MODULE: Constraint-dominance pair launcher (COO).
- * PURPOSE: Reset pair counter and dispatch the template-specialized pair kernel for runtime `M`.
- * NOTES: Keeps async execution; callers clamp `d_dom_cnt` by `PAIRS_CAP` if overflow occurs.
- */
+// MODULE: Constraint-dominance pair launcher (COO).
+// PURPOSE: Reset pair counter and dispatch the template-specialized pair kernel for runtime `M`.
+// NOTES: Keeps async execution; callers clamp `d_dom_cnt` by `PAIRS_CAP` if overflow occurs.
 // ================================================================================================== //
+// Dispatches constraint-dominance COO generation for the objective count.
 void compute_dompairs(
-    const float* d_mixcv,    // input: (N_mix,) - constraint violations
-    const float* d_mixfv,    // input: (M, N_mix) - objective values
-    int*         d_dompairs, // output: (2 * PAIRS_CAP,) - COO dominance pairs
-    ll*          d_dom_cnt,  // output: (1,) - total pair count (64-bit)
-    int          N_mix,      // input: scalar - population size
-    int          M,          // input: scalar - objective count
-    ll           PAIRS_CAP,  // input: scalar - pair buffer capacity
-    cudaStream_t exec_stream // input: handle - CUDA execution stream
+    const float* d_mixcv,     // input: (N_mix,) - constraint violations
+    const float* d_mixfv,     // input: (M, N_mix) - objective values
+    int* d_dompairs,          // output: (2 * PAIRS_CAP,) - COO dominance pairs
+    ll* d_dom_cnt,            // output: (1,) - total pair count (64-bit)
+    int N_mix,                // input: scalar - population size
+    int M,                    // input: scalar - objective count
+    ll PAIRS_CAP,             // input: scalar - pair buffer capacity
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
 )
 {
     // ===== Step 1: Initialize global counter =====
     CUDA_CHECK(cudaMemsetAsync(d_dom_cnt, 0, LL_SIZE, exec_stream));
-    
-    // ===== Step 2: Configure launch parameters =====
-    constexpr int WPB   = 6;                     // Warps per block (tuned value for constraint version)
-    const int BLK_SIZE  = WPB * WS;              // Total threads per block (256)
-    const int N_tiles   = (N_mix + WS - 1) / WS; // Tiles per dimension (ceiling division)
-    const int TOT_TILES = N_tiles * N_tiles;     // Total tiles in N_mix×N_mix matrix
-    
-    // Compute grid size: each block handles WPB tiles concurrently via warps
-    const int GRID_SIZE         = (TOT_TILES + WPB - 1) / WPB;
-    const int APPLIED_GRID_SIZE = min(GRID_SIZE, SM_COUNT * BLK_SIZE); // Cap for load balancing
 
-    // ===== Step 3: Launch kernel specialized by M =====
-    // Each template specialization automatically applies:
-    // - Padding optimization for even M (bank conflict elimination)
-    // - Computational masking for branch-free constraint-dominance evaluation
+    const dim3 grid((N_mix + dominance_threads - 1) / dominance_threads,
+                    (N_mix + WS - 1) / WS);
     #define LAUNCH_CONSTRAINT_DOMINATION_PAIRS_KERNEL(M) \
-        constraint_domination_pairs_kernel<M, WPB> \
-            <<<APPLIED_GRID_SIZE, BLK_SIZE, 0, exec_stream>>>(d_mixcv, d_mixfv, d_dompairs, d_dom_cnt, N_mix, PAIRS_CAP)
-    
+        constraint_dominance_kernel<M, true><<<grid, dominance_threads, 0, exec_stream>>>( \
+            d_mixcv, d_mixfv, reinterpret_cast<int2*>(d_dompairs), d_dom_cnt, PAIRS_CAP, nullptr, N_mix)
+
     switch (M) {
         case 1: LAUNCH_CONSTRAINT_DOMINATION_PAIRS_KERNEL(1); break;
         case 2: LAUNCH_CONSTRAINT_DOMINATION_PAIRS_KERNEL(2); break;
@@ -328,187 +473,37 @@ void compute_dompairs(
         case 7: LAUNCH_CONSTRAINT_DOMINATION_PAIRS_KERNEL(7); break;
         case 8: LAUNCH_CONSTRAINT_DOMINATION_PAIRS_KERNEL(8); break;
         default:
-            std::cout << "ERROR: Unsupported objective count M = " << M
-                      << " (max supported: 8)" << std::endl;
-            return;
+            if (M < 1) throw std::invalid_argument("objective count must be positive");
+            constraint_dominance_kernel<0, true><<<grid, dominance_threads, 0, exec_stream>>>(
+                d_mixcv, d_mixfv, reinterpret_cast<int2*>(d_dompairs), d_dom_cnt, PAIRS_CAP, nullptr, N_mix, nullptr, M);
+            break;
     }
     #undef LAUNCH_CONSTRAINT_DOMINATION_PAIRS_KERNEL
-    
+
     CUDA_CHECK(cudaGetLastError());
     // CUDA_CHECK(cudaDeviceSynchronize());  // Uncomment for synchronous execution
 }
 // ============================================================================================================= //
-/**
- * MODULE: Dominance bitmask kernel (CSR bitset form).
- * PURPOSE: Compute `q dominates p` flags tile-by-tile and store them as row-wise packed bitmasks.
- * NOTES: Reuses the same constraint-dominance rules as COO pair generation, with reversed comparison direction.
- */
-// ================================================================================================================== //
-
-// ===== Bank Conflict Elimination via Compile-Time Padding =====
-// For even M values, padding +1 element eliminates bank conflicts by converting
-// the stride from even to odd, achieving gcd(M, 32) = 1.
-// 
-// Analysis:
-// - ODD M (3,5,7):  gcd(M, 32) = 1  → No conflicts (optimal)
-// - EVEN M (4,6,8): gcd(M, 32) > 1  → Conflicts present
-//
-// Solution: Pad even M to M+1 (always odd) → conflict-free access
-// Memory overhead: +12.5% to +25% (negligible for typical M values)
-// Performance gain: Up to 8× faster for M=8 (8-way conflict → conflict-free)
-// ====================================================================================================================== //
-template<int M = 3, int WPB = 8>
-__global__ void constraint_dominatee_bitmask_kernel(
-    const float* __restrict__ d_mixcv,          // input: (N_mix,) - constraint violations
-    const float* __restrict__ d_mixfv,          // input: (M, N_mix) - objective values
-    uint32_t*    __restrict__ d_dominatee_mask, // output: (N_mix, N_tiles) - packed domination bitmask
-    int N_mix                                   // input: scalar - population size
+// MODULE: Dominance bitmask launcher.
+// PURPOSE: Dispatch the bitmask kernel specialization for runtime `M` and current population size.
+// NOTES: Produces `(N_mix, ceil(N_mix/32))` row-wise packed domination bitsets.
+// ========================================================================================================================== //
+// Dispatches packed constraint-dominance generation for the objective count.
+void compute_dominatee_bitmask(
+    const float* __restrict__ d_mixcv,        // input: (N_mix,) - constraint violations
+    const float* __restrict__ d_mixfv,        // input: (M, N_mix) - objective values
+    uint32_t* __restrict__ d_dominatee_mask,  // output: (N_mix, N_tiles) - packed domination bitmask
+    int N_mix,                                // input: scalar - merged population size
+    int M,                                    // input: scalar - objective count
+    cudaStream_t exec_stream                  // input: scalar - CUDA stream ordering all queued work
 )
 {
-    constexpr uint32_t FMASK = 0xFFFFFFFFu;      // Full-warp ballot bitmask for synchronization
-    
-    constexpr int M_PAD = padded_M<M>();
-    
-    const int N_tiles   = (N_mix + WS - 1) / WS; // Tiles per dimension (ceiling division)
-    const int TOT_TILES = N_tiles * N_tiles;     // Total number of tiles in the matrix
-
-    const int tidx     = threadIdx.x;            // Thread index within the block
-    const int warp_idx = tidx / WS;              // Warp index within the block (0 to WPB-1)
-    const int lane_idx = tidx % WS;              // Lane index within the warp (0 to 31)
-
-    __shared__ float    s_tiles_p[WPB][WS][M_PAD];   // P-tile: rows representing dominated candidates
-    __shared__ float    s_tiles_q[WPB][WS][M_PAD];   // Q-tile: columns representing potential dominators
-    __shared__ uint32_t s_bitmask[WPB][WS];          // Per-row 32-bit bitmask encoding "q dominates p"
-
-    const int tile_base = blockIdx.x * WPB + warp_idx;  // Starting tile for this warp
-    const int stride    = gridDim.x  * WPB;             // Tile stride across the grid
-
-    for (int tile_idx = tile_base; tile_idx < TOT_TILES; tile_idx += stride)
-    {
-        const int tile_row    = tile_idx / N_tiles;   // Tile row index (P dimension)
-        const int tile_col    = tile_idx % N_tiles;   // Tile column index (Q dimension)
-        const int tile_p_base = tile_row * WS;        // Global row offset for P tile
-        const int tile_q_base = tile_col * WS;        // Global column offset for Q tile
-
-        const int glb_p = tile_p_base + lane_idx;     // Global P row for this lane
-        const int glb_q = tile_q_base + lane_idx;     // Global Q column for this lane
-
-        const float cv_q     = (glb_q < N_mix) ? __ldg(&d_mixcv[glb_q]) : CUDART_INF_F;  // Register (reused 32× per tile)
-        const float cv_p_reg = (glb_p < N_mix) ? __ldg(&d_mixcv[glb_p]) : CUDART_INF_F;  // Register (broadcast 32× via shfl)
-
-        #pragma unroll
-        for (int m = 0; m < M; ++m) {
-            s_tiles_p[warp_idx][lane_idx][m] = (glb_p < N_mix) ? __ldg(&d_mixfv[m * N_mix + glb_p]) : CUDART_INF_F;
-            s_tiles_q[warp_idx][lane_idx][m] = (glb_q < N_mix) ? __ldg(&d_mixfv[m * N_mix + glb_q]) : CUDART_INF_F;
-        }       
-        __syncwarp();  // Ensure all lanes have completed loading before dominance checks
-
-        // CRITICAL: Now computing "q dominates p" (reversed from pairs kernel)
-        // Dominance criterion: (q <= p for ALL objectives) AND (q < p for SOME objective)
-        
-        const bool q_feas = (cv_q == FEASIBLE_CV);  // Q's feasibility (loop-invariant)
-        
-        #pragma unroll
-        for (int bmsk_idx = 0; bmsk_idx < WS; ++bmsk_idx) {
-            const int glb_row = tile_p_base + bmsk_idx;   // Global P row being dominated
-            const int glb_col = tile_q_base + lane_idx;   // Global Q column (dominator candidate)
-
-            // Validity check: skip if out of bounds or comparing same individual
-            const bool lane_valid = (glb_row < N_mix) && (glb_col < N_mix) && (glb_row != glb_col);
-
-            // Broadcast P's constraint violation from lane bmsk_idx
-            const float cv_p  = __shfl_sync(FMASK, cv_p_reg, bmsk_idx);
-            const bool p_feas = (cv_p == FEASIBLE_CV);
-
-            // ===== Constraint-Dominance Logic (REVERSED: q dominates p) =====
-            // Three mutually exclusive cases determine dominance:
-            //   1. Feasible dominates infeasible (regardless of objectives)
-            //   2. Both infeasible → less violated dominates
-            //   3. Both feasible → Pareto dominance applies
-            
-            // Case 1: Q feasible, P infeasible → Q dominates P
-            const bool fs_dom = q_feas & !p_feas;
-
-            // Case 2: Both infeasible → smaller CV wins
-            const bool cv_dom = !q_feas & !p_feas & (cv_q < cv_p);
-
-            // Case 3: Both feasible → Pareto dominance applies
-            const bool need_fv = q_feas & p_feas;
-            
-            bool lane_nw = lane_valid;      // Q not worse than P on all objectives
-            bool lane_sb = false;           // Q strictly better than P on some objective
-
-            #pragma unroll
-            for (int m = 0; m < M; ++m) {
-                const float pv = s_tiles_p[warp_idx][bmsk_idx][m];
-                const float qv = s_tiles_q[warp_idx][lane_idx][m];
-                
-                // REVERSED COMPARISON: q dominates p (not p dominates q)
-                const bool nw_step = (qv <= pv);
-                const bool sb_step = (qv <  pv);
-                
-                // Accumulate results only when both are feasible (need_fv=true)
-                // Bitwise masking: neutral values when need_fv=false
-                lane_nw &= (nw_step | !need_fv);  // Force true if not needed
-                lane_sb |= (sb_step &  need_fv);  // Force false if not needed
-            }
-
-            const bool fv_dom = need_fv & lane_nw & lane_sb;
-
-            // Final decision: Q dominates P if any case is true
-            const bool lane_dom = lane_valid & (fs_dom | cv_dom | fv_dom);
-            
-            // ===== Single ballot operation (optimized from 3 ballots) =====
-            const uint32_t q_dom_p = __ballot_sync(FMASK, lane_dom);
-
-            // Store the 32-bit dominance bitmask for this P-row
-            if (lane_idx == 0) {
-                s_bitmask[warp_idx][bmsk_idx] = q_dom_p;
-            }
-        }
-
-        // ===== Write compressed bitsets directly to global memory =====
-        // Each P-row writes its bitmask to d_dominatee_mask[p * N_tiles + tile_col]
-        // Parallel write: each lane handles one row of the tile (WS rows total)
-        const int glb_row = tile_p_base + lane_idx;
-        if (glb_row < N_mix) {
-            const int output_idx = glb_row * N_tiles + tile_col;
-            d_dominatee_mask[output_idx] = s_bitmask[warp_idx][lane_idx];
-        }
-    }
-}
-// =============================================================================================== //
-/**
- * MODULE: Dominance bitmask launcher.
- * PURPOSE: Dispatch the bitmask kernel specialization for runtime `M` and current population size.
- * NOTES: Produces `(N_mix, ceil(N_mix/32))` row-wise packed domination bitsets.
- */
-// ========================================================================================================================== //
-void compute_dominatee_bitmask(
-    const float* __restrict__ d_mixcv,          // input: (N_mix,) - constraint violations
-    const float* __restrict__ d_mixfv,          // input: (M, N_mix) - objective values
-    uint32_t*    __restrict__ d_dominatee_mask, // output: (N_mix, N_tiles) - packed domination bitmask
-    int N_mix,                                  // input: scalar - merged population size
-    int M,                                      // input: scalar - objective count
-    cudaStream_t exec_stream                    // input: handle - CUDA execution stream
-)
-{   
-    // ===== Step 1: Configure launch parameters =====
-    constexpr int WPB   = 6;
-    const int BLK_SIZE  = WPB * WS;
-    const int N_tiles   = (N_mix + WS - 1) / WS;
-    const int TOT_TILES = N_tiles * N_tiles; // tile is squared layout: (TS, TS)
-
-    // Each block contains WPB warps; each warp takes one tile at a time → ceil(TOT_TILES/WPB) blocks
-    const int GRID_SIZE         = (TOT_TILES + WPB - 1) / WPB;
-    const int APPLIED_GRID_SIZE = min(GRID_SIZE, SM_COUNT * BLK_SIZE); // SM_COUNT * BLK_SIZE
-
-    // ===== Step 2: Launch kernel specialized by M =====
-    // Note: Each instantiation automatically applies padding for even M via padded_M<M>()
+    const dim3 grid((N_mix + dominance_threads - 1) / dominance_threads,
+                    (N_mix + WS - 1) / WS);
     #define LAUNCH_CONSTRAINT_DOMINATEE_BITMASK_KERNEL(M) \
-        constraint_dominatee_bitmask_kernel<M, WPB> \
-            <<<APPLIED_GRID_SIZE, BLK_SIZE, 0, exec_stream>>>(d_mixcv, d_mixfv, d_dominatee_mask, N_mix)
-    
+        constraint_dominance_kernel<M, false><<<grid, dominance_threads, 0, exec_stream>>>( \
+            d_mixcv, d_mixfv, nullptr, nullptr, 0, d_dominatee_mask, N_mix)
+
     switch (M) {
         case 1: LAUNCH_CONSTRAINT_DOMINATEE_BITMASK_KERNEL(1); break;
         case 2: LAUNCH_CONSTRAINT_DOMINATEE_BITMASK_KERNEL(2); break;
@@ -519,25 +514,23 @@ void compute_dominatee_bitmask(
         case 7: LAUNCH_CONSTRAINT_DOMINATEE_BITMASK_KERNEL(7); break;
         case 8: LAUNCH_CONSTRAINT_DOMINATEE_BITMASK_KERNEL(8); break;
         default:
-            std::cout << "ERROR (NDSort): Unsupported objective count M = " << M
-                      << " (max supported: 8)" << std::endl;
-            return;
+            if (M < 1) throw std::invalid_argument("objective count must be positive");
+            constraint_dominance_kernel<0, false><<<grid, dominance_threads, 0, exec_stream>>>(
+                d_mixcv, d_mixfv, nullptr, nullptr, 0, d_dominatee_mask, N_mix, nullptr, M);
+            break;
     }
     #undef LAUNCH_CONSTRAINT_DOMINATEE_BITMASK_KERNEL
-    
+
     CUDA_CHECK(cudaGetLastError());
     // CUDA_CHECK(cudaDeviceSynchronize());
 }
 // ================================================================================================== //
-/**
- * MODULE: COO dominatee-count kernel.
- * PURPOSE: Convert COO dominance pairs `(p, q)` into per-node domination counts by atomic accumulation.
- */
+// Accumulates incoming domination counts from valid COO edges.
 __global__ void count_dominatee_from_dompairs_kernel(
-    const int* __restrict__ d_dompairs, // input: (2 * PAIRS_CAP,) - COO dominance pairs
-    int* __restrict__ d_dominatee,      // update: (N_mix,) - domination count per individual
-    ll d_dom_cnt,                       // input: scalar - valid COO pair count
-    int N_mix                           // input: scalar - population size (bounds check)
+    const int* __restrict__ d_dompairs,  // input: (2 * PAIRS_CAP,) - COO dominance pairs
+    int* __restrict__ d_dominatee,       // update: (N_mix,) - device incoming-domination counters; initialize to zero before counting all edges
+    ll d_dom_cnt,                        // input: scalar - valid COO pair count
+    int N_mix                            // input: scalar - population size (bounds check)
 )
 {
     // ===== Step 1: Global thread index and range check =====
@@ -552,17 +545,16 @@ __global__ void count_dominatee_from_dompairs_kernel(
     }
 }
 // ================================================================================================== //
-/**
- * MODULE: COO dominatee-count launcher.
- * PURPOSE: Launch the COO counting kernel and populate `d_dominatee` from COO pairs.
- */
+// MODULE: COO dominatee-count launcher.
+// PURPOSE: Launch the COO counting kernel and populate `d_dominatee` from COO pairs.
 // ================================================================================================== //
+// Launches accumulation of incoming domination counts from valid COO edges.
 void count_dominatee_from_dompairs(
-    const int*   d_dompairs,  // input: (2 * PAIRS_CAP,) - COO dominance pairs
-    int*         d_dominatee, // update: (N_mix,) - domination count per individual
-    ll           dom_count,   // input: scalar - valid COO pair count
-    int          N_mix,       // input: scalar - population size
-    cudaStream_t exec_stream  // input: handle - CUDA execution stream
+    const int* d_dompairs,    // input: (2 * PAIRS_CAP,) - COO dominance pairs
+    int* d_dominatee,         // update: (N_mix,) - device incoming-domination counters; initialize to zero before counting all edges
+    ll dom_count,             // input: scalar - valid COO pair count
+    int N_mix,                // input: scalar - population size
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
 )
 {
     if (dom_count <= 0) {
@@ -579,19 +571,56 @@ void count_dominatee_from_dompairs(
     CUDA_CHECK(cudaGetLastError());
     // CUDA_CHECK(cudaDeviceSynchronize());
 }
+// A zero-capacity emission counts the exact graph without storing any edges.
+// Only a fallback that actually needs COO pays for its allocation.
+static int* allocate_coo(const float* cv, const float* fv, ll* count, int n, int m, ll capacity,
+                         cudaMemPool_t pool, cudaStream_t stream) {
+    compute_dompairs(cv, fv, nullptr, count, n, m, 0, stream);
+    ll exact;
+    CUDA_CHECK(cudaMemcpyAsync(&exact, count, sizeof(exact), cudaMemcpyDeviceToHost, stream));
+    CUDA_CHECK(cudaStreamSynchronize(stream));
+    int* pairs;
+    CUDA_CHECK(cudaMallocFromPoolAsync(&pairs, size_t(max(1LL, min(exact, capacity))) * sizeof(int2), pool, stream));
+    return pairs;
+}
+
+// Return the total edge count while accumulating in-degrees only for stored COO edges.
+static ll build_counted_dompairs(const float* cv, const float* fv, int* pairs, ll* edge_count,
+                                 int* incoming_counts, int n, int objectives, ll capacity,
+                                 cudaStream_t stream) {
+    if (objectives == 3) {
+        CUDA_CHECK(cudaMemsetAsync(edge_count, 0, sizeof(ll), stream));
+        const dim3 grid((n + dominance_threads - 1) / dominance_threads, (n + WS - 1) / WS);
+        constraint_dominance_kernel<3, true, true><<<grid, dominance_threads, 0, stream>>>(
+            cv, fv, reinterpret_cast<int2*>(pairs), edge_count, capacity, nullptr, n, incoming_counts);
+        CUDA_CHECK(cudaGetLastError());
+    } else {
+        compute_dompairs(cv, fv, pairs, edge_count, n, objectives, capacity, stream);
+    }
+    ll total;
+    CUDA_CHECK(cudaMemcpyAsync(&total, edge_count, sizeof(ll), cudaMemcpyDeviceToHost, stream));
+    CUDA_CHECK(cudaStreamSynchronize(stream));
+    if (objectives != 3) {
+        count_dominatee_from_dompairs(pairs, incoming_counts, min(total, capacity), n, stream);
+    }
+    return total;
+}
+
 // =============================================================================================== //
-/**
- * MODULE: Bitmask row popcount kernel.
- * PURPOSE: Sum packed domination bits per row and output row-wise domination counts.
- * NOTES: Uses an aligned `uint2` fast path when row storage permits vectorized loads.
- */
+// MODULE: Bitmask row popcount kernel.
+// PURPOSE: Sum packed domination bits per row and output row-wise domination counts.
+// NOTES: Uses an aligned `uint2` fast path when row storage permits vectorized loads.
 // memory alignment version (so claimed)
-template <unsigned int WPB>
+// Counts incoming domination bits in each packed row.
+template<
+    unsigned int WPB // input: scalar - warps per CUDA block
+>
 __global__ void count_dominatee_from_bitmask_kernel(
-    const uint32_t* __restrict__ d_dominatee_mask, // input: (N_mix, N_tiles) - packed domination bitmask
-    int* __restrict__ d_dominatee,                 // output: (N_mix,) - domination count per row
-    int N_mix,                                     // input: scalar - population size
-    int N_tiles)                                   // input: scalar - words per row
+    const uint32_t* __restrict__ d_dominatee_mask,  // input: (N_mix, N_tiles) - packed domination bitmask
+    int* __restrict__ d_dominatee,                  // output: (N_mix,) - domination count per row
+    int N_mix,                                      // input: scalar - population size
+    int N_tiles                                     // input: scalar - words per row
+)
 {
     constexpr unsigned int BLK_SIZE = WPB * WS;
 
@@ -605,17 +634,17 @@ __global__ void count_dominatee_from_bitmask_kernel(
     // uint2 requires 8-byte alignment, which means row_offset must be even
     // (since each uint32_t is 4 bytes, offset*4 must be divisible by 8)
     const bool is_aligned = ((row_offset & 1) == 0);
-    
+
     if (is_aligned && N_tiles >= 2) {
         // Vectorized path: row start address is 8-byte aligned
         const uint2* row_ptr_u2 = reinterpret_cast<const uint2*>(d_dominatee_mask + row_offset);
         const int u2_count = N_tiles / 2;
-        
+
         for (int i = threadIdx.x; i < u2_count; i += BLK_SIZE) {
             const uint2 data = row_ptr_u2[i];
             local_sum += __popc(data.x) + __popc(data.y);
         }
-        
+
         // Handle trailing element if N_tiles is odd
         if ((N_tiles & 1) && threadIdx.x == 0) {
             local_sum += __popc(d_dominatee_mask[row_offset + N_tiles - 1]);
@@ -655,15 +684,12 @@ __global__ void count_dominatee_from_bitmask_kernel(
     }
 }
 // ================================================================================================== //
-/**
- * MODULE: Bitmask row popcount launcher.
- * PURPOSE: Launch the row-wise popcount kernel and fill `d_dominatee` from packed bitmasks.
- */
+// Launches packed-row popcounts for incoming domination counts.
 void count_dominatee_from_bitmask(
-    const uint32_t* d_dominatee_mask, // input: (N_mix, N_tiles) - packed domination bitmask
-    int*            d_dominatee,      // output: (N_mix,) - domination count per individual
-    int             N_mix,            // input: scalar - population size
-    cudaStream_t    exec_stream       // input: handle - CUDA execution stream
+    const uint32_t* d_dominatee_mask,  // input: (N_mix, N_tiles) - packed domination bitmask
+    int* d_dominatee,                  // output: (N_mix,) - domination count per individual
+    int N_mix,                         // input: scalar - population size
+    cudaStream_t exec_stream           // input: scalar - CUDA stream ordering all queued work
 )
 {
     // ===== Step 1: Derive bitmask geometry =====
@@ -678,16 +704,15 @@ void count_dominatee_from_bitmask(
     // CUDA_CHECK(cudaDeviceSynchronize());
 }
 // ================================================================================================== //
-/**
- * MODULE: Front-0 assignment kernel.
- * PURPOSE: Assign individuals with zero domination count to front 0 and count assignments.
- */
+// MODULE: Front-0 assignment kernel.
+// PURPOSE: Assign individuals with zero domination count to front 0 and count assignments.
 // =============================================================================================== //
+// Assigns front zero to undominated individuals and counts those assignments.
 __global__ void front_initialization_kernel(
-    const int* __restrict__ d_dominatee, // input: (N_mix,) - domination count per individual
-    int* __restrict__ d_fronts,          // update: (N_mix,) - front index per individual
-    int* __restrict__ d_asgn_cnt,        // update: (1,) - number of assigned individuals
-    int N_mix                            // input: scalar - population size
+    const int* __restrict__ d_dominatee,  // input: (N_mix,) - domination count per individual
+    int* __restrict__ d_fronts,           // update: (N_mix,) - device front indices; -1 marks unassigned entries eligible for front zero
+    int* __restrict__ d_asgn_cnt,         // update: (1,) - device cumulative assignment counter, normally initialized to zero
+    int N_mix                             // input: scalar - population size
 )
 {
     // ===== Step 1: Global thread index and range check =====
@@ -703,19 +728,18 @@ __global__ void front_initialization_kernel(
     }
 }
 // =============================================================================================== //
-/**
- * MODULE: Front-0 assignment launcher.
- * PURPOSE: Launch `front_initialization_kernel` to initialize the first Pareto front.
- */
+// MODULE: Front-0 assignment launcher.
+// PURPOSE: Launch `front_initialization_kernel` to initialize the first Pareto front.
 // =============================================================================================== //
+// Launches initial front assignments from incoming domination counts.
 void initialize_front(
-    const int*   d_dominatee, // input: (N_mix,) - domination count per individual
-    int*         d_fronts,    // update: (N_mix,) - front index per individual
-    int*         d_asgn_cnt,  // update: (1,) - number of assigned individuals
-    int          N_mix,       // input: scalar - population size
-    cudaStream_t exec_stream  // input: handle - CUDA execution stream
+    const int* d_dominatee,   // input: (N_mix,) - domination count per individual
+    int* d_fronts,            // update: (N_mix,) - device front indices; -1 marks unassigned entries eligible for front zero
+    int* d_asgn_cnt,          // update: (1,) - device cumulative assignment counter, normally initialized to zero
+    int N_mix,                // input: scalar - population size
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
 )
-{   
+{
     // ===== Step 1: Configure launch bounds =====
     constexpr int BLK_SIZE = 256;
     const int GRID_SIZE = (N_mix + BLK_SIZE - 1) / BLK_SIZE;
@@ -727,43 +751,43 @@ void initialize_front(
     // CUDA_CHECK(cudaDeviceSynchronize());
 }
 // =============================================================================================== //
-/**
- * MODULE: COO front propagation kernel.
- * PURPOSE: Process COO pairs for one front level and enqueue newly released dominatees to the next front.
- */
+// MODULE: COO front propagation kernel.
+// PURPOSE: Process COO pairs for one front level and enqueue newly released dominatees to the next front.
 // =============================================================================================== //
+// Releases dominatees of the current front and assigns newly unblocked individuals to the next front.
 __global__ void fronts_propagation_kernel(
-    int* __restrict__ d_dompairs,  // input: (2 * PAIRS_CAP,) - COO dominance pairs
-    int* __restrict__ d_dominatee, // update: (N_mix,) - remaining domination count
-    int* __restrict__ d_fronts,    // update: (N_mix,) - front index per individual
-    int* __restrict__ d_new_front, // update: (1,) - next-front discovery flag
-    int* __restrict__ d_asgn_cnt,  // update: (1,) - cumulative assignment count
-    ll d_dom_cnt,                  // input: scalar - valid COO pair count
-    int N_mix,                     // input: scalar - population size
-    int max_front)                 // input: scalar - current front index
+    int* __restrict__ d_dompairs,   // input: (2 * PAIRS_CAP,) - COO dominance pairs
+    int* __restrict__ d_dominatee,  // update: (N_mix,) - remaining domination count
+    int* __restrict__ d_fronts,     // update: (N_mix,) - front index per individual
+    int* __restrict__ d_new_front,  // update: (1,) - next-front discovery flag
+    int* __restrict__ d_asgn_cnt,   // update: (1,) - cumulative assignment count
+    ll d_dom_cnt,                   // input: scalar - valid COO pair count
+    int N_mix,                      // input: scalar - population size
+    int max_front                   // input: scalar - current front index
+)
 {
     // ===== Step 1: Thread indexing with 64-bit support =====
     ll tidx   = (ll)blockIdx.x * blockDim.x + threadIdx.x;
     ll stride = (ll)blockDim.x * gridDim.x;
     int lane_idx = threadIdx.x % WS;
-    
+
     int lane_asn = 0;
     int lane_new = 0;
-    
+
     // ===== Step 2: Grid-stride loop over dominance pairs =====
     for (ll s = tidx; s < d_dom_cnt; s += stride) {
         int2 pair = reinterpret_cast<int2*>(d_dompairs)[s];
         int dominator = pair.x;
         int dominatee = pair.y;
-        
+
         if (d_fronts[dominator] != max_front) continue;
-        
+
         // ===== Step 3: Update dominatee count and assign if ready =====
         int prev = atomicSub(&d_dominatee[dominatee], 1);
-        
+
         if (prev == 1) {
             int old = atomicMax(&d_fronts[dominatee], max_front + 1);
-            
+
             if (old == -1) {
                 lane_asn += 1;
                 lane_new = 1;
@@ -784,22 +808,22 @@ __global__ void fronts_propagation_kernel(
     }
 }
 // ==============================================================================
-/**
- * MODULE: COO front propagation loop.
- * PURPOSE: Iteratively apply the COO propagation kernel until no new front appears or `N` is reached.
- */
+// MODULE: COO front propagation loop.
+// PURPOSE: Iteratively apply the COO propagation kernel until no new front appears or `N` is reached.
 // =============================================================================================== //
+// Propagates fronts over COO edges until enough individuals are assigned or no new front appears.
+// return: object - final front index and propagation iteration count
 static std::pair<int, int> propagate_fronts_coo(
-    int*         d_dompairs,   // input: (2 * PAIRS_CAP,) - COO dominance pairs
-    int*         d_dominatee,  // update: (N_mix,) - remaining domination count
-    int*         d_fronts,     // update: (N_mix,) - front index per individual
-    int*         d_new_front,  // update: (1,) - next-front discovery flag
-    int*         d_asgn_cnt,   // update: (1,) - cumulative assignment count
-    ll           dom_count,    // input: scalar - valid COO pair count
-    int          N_mix,        // input: scalar - population size
-    int          N,            // input: scalar - target selected count
-    bool         use_prop_free_mode,   // input: scalar - early-exit hint for prop-free mode
-    cudaStream_t exec_stream   // input: handle - CUDA execution stream
+    int* d_dompairs,          // input: (2 * PAIRS_CAP,) - COO dominance pairs
+    int* d_dominatee,         // update: (N_mix,) - remaining domination count
+    int* d_fronts,            // update: (N_mix,) - front index per individual
+    int* d_new_front,         // update: (1,) - next-front discovery flag
+    int* d_asgn_cnt,          // update: (1,) - cumulative assignment count
+    ll dom_count,             // input: scalar - valid COO pair count
+    int N_mix,                // input: scalar - population size
+    int N,                    // input: scalar - target selected count
+    bool use_prop_free_mode,  // input: scalar - early-exit hint for prop-free mode
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
 )
 {
     // int device;
@@ -813,24 +837,24 @@ static std::pair<int, int> propagate_fronts_coo(
     // const int MAX_GRID_SIZE = prop.multiProcessorCount * BLK_SIZE;
     // const int MAX_GRID_SIZE = (SM_COUNT * 8);
     int GRID_SIZE = (int)min(GRID_SIZE_DOMCOUNT, (ll)MAX_GRID_SIZE);
-    
+
     // ===== Step 2: Initialize loop variables =====
     int max_front    = 0;
     int iter_count   = 0;
     int is_new_front = 1;
     int h_asgn_count = 0;
-    
+
     // ===== Step 3: Front propagation loop =====
     while (true) {
         // printf("iteration ... \n");
         CUDA_CHECK(cudaStreamSynchronize(exec_stream));
         CUDA_CHECK(cudaMemcpy(&is_new_front, d_new_front, INT_SIZE, cudaMemcpyDeviceToHost));
         CUDA_CHECK(cudaMemcpy(&h_asgn_count,  d_asgn_cnt, INT_SIZE, cudaMemcpyDeviceToHost));
-        
+
         if (!is_new_front || h_asgn_count >= N || use_prop_free_mode) {
             break;
         }
-        
+
         CUDA_CHECK(cudaMemsetAsync(d_new_front, 0, INT_SIZE, exec_stream));
         fronts_propagation_kernel<<<GRID_SIZE, BLK_SIZE, 0, exec_stream>>>
                             (d_dompairs, d_dominatee, d_fronts, d_new_front, d_asgn_cnt, dom_count, N_mix, max_front);
@@ -845,78 +869,73 @@ static std::pair<int, int> propagate_fronts_coo(
 // ==================== MODULE: CSR-Based Front Propagation ====================
 // =============================================================================================== //
 
-/**
- * MODULE: CSR out-degree histogram kernel.
- * PURPOSE: Count outgoing edges per dominator from COO pairs.
- */
+// At N_mix = 131072 the number of edges can exceed INT_MAX, even
+// though individual vertex IDs and per-vertex degrees still fit in int.
+// The scan accumulator, sentinel and atomic write cursors must all be wide.
+// Accumulates the outgoing COO edge count for each dominator.
 __global__ void histogram_dominator_outdeg_kernel(
-    const int* __restrict__ d_dompairs,   // input: (2 * PAIRS_CAP,) - COO dominance pairs
-    int* __restrict__ d_out_degree,       // output: (N_mix,) - outgoing edge count per dominator
-    ll dom_count_used,                    // input: scalar - valid COO pair count
-    int N_mix)                            // input: scalar - population size
+    const int* __restrict__ d_dompairs,  // input: (2 * PAIRS_CAP,) - COO dominance pairs
+    ull* __restrict__ d_out_degree,      // update: (N_mix,) - device outgoing-edge counters initialized to zero before accumulation
+    ll dom_count_used,                   // input: scalar - valid COO pair count
+    int N_mix                            // input: scalar - population size
+)
 {
     ll tidx   = (ll)blockIdx.x * blockDim.x + threadIdx.x;
     ll stride = (ll)blockDim.x * gridDim.x;
     for (ll s = tidx; s < dom_count_used; s += stride) {
         int2 pair = reinterpret_cast<const int2*>(d_dompairs)[s];
-        atomicAdd(&d_out_degree[pair.x], 1);
+        atomicAdd(&d_out_degree[pair.x], 1ull);
     }
 }
 
-/**
- * MODULE: COO-to-CSR scatter kernel.
- * PURPOSE: Scatter COO pairs into CSR `col_idx` using atomic write offsets.
- */
+// Scatters COO dominatees into CSR adjacency using initialized row write cursors.
 __global__ void scatter_dompairs_to_csr_kernel(
-    const int* __restrict__ d_dompairs,    // input: (2 * PAIRS_CAP,) - COO dominance pairs
-    int* __restrict__ d_col_idx,           // output: (dom_count_used,) - CSR adjacency list
-    int* __restrict__ d_write_offset,      // buffer: (N_mix,) - per-row atomic write cursor
-    ll dom_count_used,                     // input: scalar - valid COO pair count
-    int N_mix)                             // input: scalar - population size
+    const int* __restrict__ d_dompairs,  // input: (2 * PAIRS_CAP,) - COO dominance pairs
+    int* __restrict__ d_col_idx,         // output: (dom_count_used,) - CSR adjacency list
+    ull* __restrict__ d_write_offset,    // update: (N_mix,) - device write cursors initialized from CSR row starts; advanced atomically
+    ll dom_count_used,                   // input: scalar - valid COO pair count
+    int N_mix                            // input: scalar - population size
+)
 {
     ll tidx   = (ll)blockIdx.x * blockDim.x + threadIdx.x;
     ll stride = (ll)blockDim.x * gridDim.x;
     for (ll s = tidx; s < dom_count_used; s += stride) {
         int2 pair = reinterpret_cast<const int2*>(d_dompairs)[s];
-        int pos = atomicAdd(&d_write_offset[pair.x], 1);
+        const ull pos = atomicAdd(&d_write_offset[pair.x], 1ull);
         d_col_idx[pos] = pair.y;
     }
 }
 
-/**
- * MODULE: CSR sentinel kernel.
- * PURPOSE: Write `d_row_ptr[N_mix]` sentinel after exclusive-scan row offsets are built.
- */
+// Writes the final CSR row offset equal to the number of stored edges.
 __global__ void set_csr_sentinel_kernel(
-    int* __restrict__ d_row_ptr, // update: (N_mix + 1,) - CSR row pointer
-    int N_mix,                   // input: scalar - population size
-    int val)                     // input: scalar - sentinel value (`dom_count_used`)
+    ull* __restrict__ d_row_ptr,  // update: (N_mix + 1,) - CSR row pointer
+    int N_mix,                    // input: scalar - population size
+    ull val                       // input: scalar - sentinel value (`dom_count_used`)
+)
 {
     if (threadIdx.x == 0 && blockIdx.x == 0) {
         d_row_ptr[N_mix] = val;
     }
 }
 
-/**
- * MODULE: COO-to-CSR builder.
- * PURPOSE: Build CSR adjacency (`row_ptr`, `col_idx`) from COO dominance pairs using pool scratch memory.
- */
+// Builds CSR row offsets and adjacency from COO dominance edges using pool scratch arrays.
 static void build_csr_from_coo(
-    const int* d_dompairs,     // input: (2 * PAIRS_CAP,) - COO dominance pairs
-    ll dom_count_used,         // input: scalar - valid COO pair count
-    int* d_row_ptr,            // output: (N_mix + 1,) - CSR row pointer
-    int* d_col_idx,            // output: (dom_count_used,) - CSR adjacency list
-    int N_mix,                 // input: scalar - population size
-    cudaMemPool_t exec_pool,   // input: handle - CUDA memory pool
-    cudaStream_t exec_stream)  // input: handle - CUDA execution stream
+    const int* d_dompairs,    // input: (2 * PAIRS_CAP,) - COO dominance pairs
+    ll dom_count_used,        // input: scalar - valid COO pair count
+    ull* d_row_ptr,           // output: (N_mix + 1,) - CSR row pointer
+    int* d_col_idx,           // output: (dom_count_used,) - CSR adjacency list
+    int N_mix,                // input: scalar - population size
+    cudaMemPool_t exec_pool,  // input: scalar - CUDA memory pool
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
+)
 {
     constexpr int BLK = 256;
     const ll GRID_EDGE = min((dom_count_used + BLK - 1) / BLK, (ll)(SM_COUNT * 16));
 
     // 1. Allocate d_out_degree, memset 0
-    int* d_out_degree = nullptr;
-    CUDA_CHECK(cudaMallocFromPoolAsync(&d_out_degree, (size_t)N_mix * INT_SIZE, exec_pool, exec_stream));
-    CUDA_CHECK(cudaMemsetAsync(d_out_degree, 0, (size_t)N_mix * INT_SIZE, exec_stream));
+    ull* d_out_degree = nullptr;
+    CUDA_CHECK(cudaMallocFromPoolAsync(&d_out_degree, (size_t)N_mix * sizeof(ull), exec_pool, exec_stream));
+    CUDA_CHECK(cudaMemsetAsync(d_out_degree, 0, (size_t)N_mix * sizeof(ull), exec_stream));
 
     // 2. Histogram
     histogram_dominator_outdeg_kernel<<<(int)GRID_EDGE, BLK, 0, exec_stream>>>(
@@ -932,13 +951,13 @@ static void build_csr_from_coo(
     CUDA_CHECK(cudaFreeAsync(d_temp, exec_stream));
 
     // 4. Sentinel
-    set_csr_sentinel_kernel<<<1, 1, 0, exec_stream>>>(d_row_ptr, N_mix, (int)dom_count_used);
+    set_csr_sentinel_kernel<<<1, 1, 0, exec_stream>>>(d_row_ptr, N_mix, static_cast<ull>(dom_count_used));
     CUDA_CHECK(cudaGetLastError());
 
     // 5. Allocate d_write_offset, copy from d_row_ptr
-    int* d_write_offset = nullptr;
-    CUDA_CHECK(cudaMallocFromPoolAsync(&d_write_offset, (size_t)N_mix * INT_SIZE, exec_pool, exec_stream));
-    CUDA_CHECK(cudaMemcpyAsync(d_write_offset, d_row_ptr, (size_t)N_mix * INT_SIZE, cudaMemcpyDeviceToDevice, exec_stream));
+    ull* d_write_offset = nullptr;
+    CUDA_CHECK(cudaMallocFromPoolAsync(&d_write_offset, (size_t)N_mix * sizeof(ull), exec_pool, exec_stream));
+    CUDA_CHECK(cudaMemcpyAsync(d_write_offset, d_row_ptr, (size_t)N_mix * sizeof(ull), cudaMemcpyDeviceToDevice, exec_stream));
 
     // 6. Scatter
     scatter_dompairs_to_csr_kernel<<<(int)GRID_EDGE, BLK, 0, exec_stream>>>(
@@ -950,94 +969,70 @@ static void build_csr_from_coo(
     CUDA_CHECK(cudaFreeAsync(d_out_degree, exec_stream));
 }
 
-/**
- * MODULE: CSR frontier expansion kernel.
- * PURPOSE: Expand one BFS frontier layer over CSR adjacency and build the next frontier queue.
- */
+// Traverses the current CSR frontier and appends newly unblocked dominatees to the next frontier.
 __global__ void expand_frontier_csr_kernel(
-    const int* __restrict__ d_row_ptr,        // input: (N_mix + 1,) - CSR row pointer
-    const int* __restrict__ d_col_idx,        // input: (dom_count_used,) - CSR adjacency list
-    int* __restrict__ d_dominatee,            // update: (N_mix,) - remaining domination count
-    int* __restrict__ d_fronts,               // update: (N_mix,) - front index per individual
-    const int* __restrict__ d_frontier_in,    // input: (N_mix,) - current frontier queue
-    int* __restrict__ d_frontier_out,         // output: (N_mix,) - next frontier queue
-    int* __restrict__ d_frontier_out_size,    // update: (1,) - next frontier size
-    int* __restrict__ d_frontier_work_idx,    // update: (1,) - dynamic work cursor for frontier_in nodes
-    int frontier_in_size,                     // input: scalar - current frontier size
-    int current_front)                        // input: scalar - current front index
+    const ull* __restrict__ d_row_ptr,      // input: (N_mix + 1,) - CSR row pointer
+    const int* __restrict__ d_col_idx,      // input: (dom_count_used,) - CSR adjacency list
+    int* __restrict__ d_dominatee,          // update: (N_mix,) - remaining domination count
+    int* __restrict__ d_fronts,             // update: (N_mix,) - front index per individual
+    const int* __restrict__ d_frontier_in,  // input: (N_mix,) - device queue capacity; first frontier_in_size entries are current-front population indices
+    int* __restrict__ d_frontier_out,       // output: (N_mix,) - device queue capacity; appended next-front indices occupy the prefix counted by d_frontier_out_size
+    int* __restrict__ d_frontier_out_size,  // update: (1,) - device next-front append counter; initialize to zero for this expansion
+    int warps_per_node,                     // input: parallel warp groups per frontier node
+    int frontier_in_size,                   // input: scalar - current frontier size
+    int current_front                       // input: scalar - current front index
+)
 {
     constexpr uint32_t FMASK = 0xFFFFFFFFu;
-    int lane_idx = threadIdx.x % WS;
-    int warp_idx_in_blk = threadIdx.x / WS;
-    int warps_per_blk = (blockDim.x >= WS) ? (blockDim.x / WS) : 1;
-    __shared__ int s_work_base;
+    const int lane_idx = threadIdx.x % WS;
+    const int warp = (blockIdx.x * blockDim.x + threadIdx.x) / WS;
+    const int f = warp / warps_per_node;
+    if (f >= frontier_in_size) return;
+    const int node = d_frontier_in[f];
+    const ull row_begin = d_row_ptr[node];
+    const ull row_end = d_row_ptr[node + 1];
+    const int offset = (warp % warps_per_node) * WS;
+    const int degree = static_cast<int>(row_end - row_begin);
+    for (int base = offset; base < degree; base += WS * warps_per_node) {
+        const int local = base + lane_idx;
+        const bool valid = local < degree;
+        bool should_enqueue = false;
+        int dominatee_node = -1;
 
-    // Warp-cooperative frontier expansion with dynamic warp scheduling:
-    // each CTA claims a batch of `warps_per_blk` frontier nodes, then each warp
-    // processes at most one node from the batch. This reduces work-index atomics
-    // versus per-warp claiming while keeping warp-cooperative edge traversal.
-    while (true) {
-        if (threadIdx.x == 0) {
-            s_work_base = atomicAdd(d_frontier_work_idx, warps_per_blk);
-        }
-        __syncthreads();
-
-        // Block-wide exit condition to avoid barrier divergence.
-        if (s_work_base >= frontier_in_size) break;
-
-        int f = s_work_base + warp_idx_in_blk;
-        if (f >= frontier_in_size) continue;
-
-        int node = d_frontier_in[f];
-        int row_begin = d_row_ptr[node];
-        int row_end   = d_row_ptr[node + 1];
-
-        int degree = row_end - row_begin;
-        int iters  = (degree + WS - 1) / WS;
-
-        for (int it = 0; it < iters; ++it) {
-            int e = row_begin + it * WS + lane_idx;
-            bool valid = (e < row_end);
-            bool should_enqueue = false;
-            int dominatee_node = -1;
-
-            if (valid) {
-                dominatee_node = d_col_idx[e];
-                int prev = atomicSub(&d_dominatee[dominatee_node], 1);
-                should_enqueue = (prev == 1);
-                if (should_enqueue) {
-                    d_fronts[dominatee_node] = current_front + 1;
-                }
+        if (valid) {
+            dominatee_node = d_col_idx[row_begin + local];
+            int prev = atomicSub(&d_dominatee[dominatee_node], 1);
+            should_enqueue = (prev == 1);
+            if (should_enqueue) {
+                d_fronts[dominatee_node] = current_front + 1;
             }
+        }
 
-            uint32_t enq_mask = __ballot_sync(FMASK, should_enqueue);
-            if (enq_mask) {
-                int base_pos = 0;
-                if (lane_idx == 0) {
-                    base_pos = atomicAdd(d_frontier_out_size, __popc(enq_mask));
-                }
-                base_pos = __shfl_sync(FMASK, base_pos, 0);
+        uint32_t enq_mask = __ballot_sync(FMASK, should_enqueue);
+        if (enq_mask) {
+            int base_pos = 0;
+            if (lane_idx == 0) {
+                base_pos = atomicAdd(d_frontier_out_size, __popc(enq_mask));
+            }
+            base_pos = __shfl_sync(FMASK, base_pos, 0);
 
-                if (should_enqueue) {
-                    uint32_t lane_mask = (1u << lane_idx);
-                    int prefix = __popc(enq_mask & (lane_mask - 1u));
-                    d_frontier_out[base_pos + prefix] = dominatee_node;
-                }
+            if (should_enqueue) {
+                uint32_t lane_mask = (1u << lane_idx);
+                int prefix = __popc(enq_mask & (lane_mask - 1u));
+                d_frontier_out[base_pos + prefix] = dominatee_node;
             }
         }
     }
 }
 
-/**
- * MODULE: CSR frontier seed kernel.
- * PURPOSE: Initialize the CSR BFS frontier with all zero-domination individuals (front 0).
- */
+// Appends zero-domination individuals to the initial frontier and assigns front zero.
 __global__ void seed_frontier_kernel(
-    const int* __restrict__ d_dominatee,   // input: (N_mix,) - domination count per individual
-    int* __restrict__ d_fronts,            // update: (N_mix,) - front index per individual
-    int* __restrict__ d_frontier,          // output: (N_mix,) - initial frontier queue
-    int* __restrict__ d_frontier_size,     // update: (1,) - initial frontier size
-    int N_mix)                             // input: scalar - population size
+    const int* __restrict__ d_dominatee,  // input: (N_mix,) - domination count per individual
+    int* __restrict__ d_fronts,           // update: (N_mix,) - front index per individual
+    int* __restrict__ d_frontier,         // output: (N_mix,) - initial frontier queue
+    int* __restrict__ d_frontier_size,    // update: (1,) - device append counter, initialized to zero before seeding
+    int N_mix                             // input: scalar - population size
+)
 {
     constexpr uint32_t FMASK = 0xFFFFFFFFu;
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -1063,23 +1058,24 @@ __global__ void seed_frontier_kernel(
     }
 }
 
-/**
- * MODULE: CSR queue front propagation loop.
- * PURPOSE: Propagate fronts with a host-driven CSR BFS queue.
- */
+// Propagates fronts through a host-driven CSR queue until selection is filled.
+// return: object - final front index and propagation iteration count
 static std::pair<int, int> propagate_fronts_csr_queue(
-    int* d_dompairs,           // input: (2 * PAIRS_CAP,) - COO dominance pairs
-    int* d_dominatee,          // update: (N_mix,) - remaining domination count
-    int* d_fronts,             // update: (N_mix,) - front index per individual
-    int* d_asgn_cnt,           // update: (1,) - cumulative assignment count
-    ll dom_count_used,         // input: scalar - valid COO pair count
-    int N_mix,                 // input: scalar - population size
-    int N,                     // input: scalar - target selected count
-    cudaMemPool_t exec_pool,   // input: handle - CUDA memory pool
-    cudaStream_t exec_stream)  // input: handle - CUDA execution stream
+    int* d_dompairs,          // input: (2 * PAIRS_CAP,) - COO dominance pairs
+    int* d_dominatee,         // update: (N_mix,) - remaining domination count
+    int* d_fronts,            // update: (N_mix,) - front index per individual
+    int* d_asgn_cnt,          // update: (1,) - cumulative assignment count
+    ll dom_count_used,        // input: scalar - valid COO pair count
+    int N_mix,                // input: scalar - population size
+    int N,                    // input: scalar - target selected count
+    cudaMemPool_t exec_pool,  // input: scalar - CUDA memory pool
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
+)
 {
-    // Edge case: no domination edges → all front-0, already initialized
+    // Initial sorting enters here before frontier seeding, so publish the edgeless front explicitly.
     if (dom_count_used == 0) {
+        CUDA_CHECK(cudaMemsetAsync(d_fronts, 0, static_cast<size_t>(N_mix) * INT_SIZE, exec_stream));
+        CUDA_CHECK(cudaMemcpyAsync(d_asgn_cnt, &N_mix, INT_SIZE, cudaMemcpyHostToDevice, exec_stream));
         return {0, 0};
     }
     const bool timing_enabled = front_prop_timing_enabled();
@@ -1096,16 +1092,15 @@ static std::pair<int, int> propagate_fronts_csr_queue(
     int    max_frontier_seen   = 0;
 
     // ----- Allocate temporary buffers from exec_pool -----
-    int* d_row_ptr        = nullptr;
+    ull* d_row_ptr        = nullptr;
     int* d_col_idx        = nullptr;
     int* d_frontier_ping  = nullptr;
     int* d_frontier_pong  = nullptr;
     int* d_frontier_size  = nullptr;
-    int* d_frontier_work_idx = nullptr;
 
     auto try_alloc = [&]() -> cudaError_t {
         cudaError_t err;
-        err = cudaMallocFromPoolAsync(&d_row_ptr,       (size_t)(N_mix + 1) * INT_SIZE, exec_pool, exec_stream);
+        err = cudaMallocFromPoolAsync(&d_row_ptr,       (size_t)(N_mix + 1) * sizeof(ull), exec_pool, exec_stream);
         if (err != cudaSuccess) return err;
         err = cudaMallocFromPoolAsync(&d_col_idx,       (size_t)dom_count_used * INT_SIZE, exec_pool, exec_stream);
         if (err != cudaSuccess) return err;
@@ -1115,13 +1110,11 @@ static std::pair<int, int> propagate_fronts_csr_queue(
         if (err != cudaSuccess) return err;
         err = cudaMallocFromPoolAsync(&d_frontier_size, INT_SIZE, exec_pool, exec_stream);
         if (err != cudaSuccess) return err;
-        err = cudaMallocFromPoolAsync(&d_frontier_work_idx, INT_SIZE, exec_pool, exec_stream);
         if (err != cudaSuccess) return err;
         return cudaSuccess;
     };
 
     auto free_all = [&]() {
-        if (d_frontier_work_idx) cudaFreeAsync(d_frontier_work_idx, exec_stream);
         if (d_frontier_size)  cudaFreeAsync(d_frontier_size, exec_stream);
         if (d_frontier_pong)  cudaFreeAsync(d_frontier_pong, exec_stream);
         if (d_frontier_ping)  cudaFreeAsync(d_frontier_ping, exec_stream);
@@ -1206,18 +1199,20 @@ static std::pair<int, int> propagate_fronts_csr_queue(
 
             // Reset next frontier counter
             CUDA_CHECK(cudaMemsetAsync(d_frontier_size, 0, INT_SIZE, exec_stream));
-            CUDA_CHECK(cudaMemsetAsync(d_frontier_work_idx, 0, INT_SIZE, exec_stream));
 
             // Ping-pong buffers
             int* d_in  = (max_front & 1) ? d_frontier_pong : d_frontier_ping;
             int* d_out = (max_front & 1) ? d_frontier_ping : d_frontier_pong;
 
             constexpr int WARPS_PER_BLK = BLK / WS;
-            int GRID_FRONTIER = min((h_frontier_size + WARPS_PER_BLK - 1) / WARPS_PER_BLK, SM_COUNT * 16);
+            // Deep dominance chains expose very few frontier rows at a time.
+            // Stripe those rows across warps so long adjacency lists use several SMs.
+            const int warps_per_node = max(1, min((N_mix + WS - 1) / WS, 2048 / h_frontier_size));
+            const int GRID_FRONTIER = (h_frontier_size * warps_per_node + WARPS_PER_BLK - 1) / WARPS_PER_BLK;
             if (timing_enabled) stage_record_start(ev_expand, exec_stream);
             expand_frontier_csr_kernel<<<GRID_FRONTIER, BLK, 0, exec_stream>>>(
                 d_row_ptr, d_col_idx, d_dominatee, d_fronts,
-                d_in, d_out, d_frontier_size, d_frontier_work_idx,
+                d_in, d_out, d_frontier_size, warps_per_node,
                 h_frontier_size, max_front);
             CUDA_CHECK(cudaGetLastError());
             if (timing_enabled) {
@@ -1278,26 +1273,27 @@ static std::pair<int, int> propagate_fronts_csr_queue(
     return {max_front, max_front};
 }
 
-/**
- * MODULE: COO/CSR_QUEUE front-propagation path selector.
- * PURPOSE: Select and run CSR queue or COO_QUEUE propagation directly.
- * NOTES: `ASAP_NDSORT_FORCE_COO_QUEUE=1` forces COO_QUEUE; `ASAP_NDSORT_FORCE_CSR_QUEUE=1` forces CSR queue.
- */
+// MODULE: COO/CSR_QUEUE front-propagation path selector.
+// PURPOSE: Select and run CSR queue or COO_QUEUE propagation directly.
+// NOTES: `CUDA_MOEA_NDSORT_FORCE_COO_QUEUE=1` forces COO_QUEUE; `CUDA_MOEA_NDSORT_FORCE_CSR_QUEUE=1` forces CSR queue.
+// Dispatches the CSR queue path or the COO fallback according to propagation history.
+// return: object - final front index and propagation iteration count
 static std::pair<int, int> propagate_fronts_csr(
-    int* d_dompairs,           // input: (2 * PAIRS_CAP,) - COO dominance pairs
-    int* d_dominatee,          // update: (N_mix,) - remaining domination count
-    int* d_fronts,             // update: (N_mix,) - front index per individual
-    int* d_new_front,          // update: (1,) - COO_QUEUE next-front discovery flag
-    int* d_asgn_cnt,           // update: (1,) - cumulative assignment count
-    ll dom_count_used,         // input: scalar - valid COO pair count
-    int N_mix,                 // input: scalar - population size
-    int N,                     // input: scalar - target selected count
-    bool prefer_csr_queue,     // input: scalar - heuristic preference for CSR queue propagation
-    cudaMemPool_t exec_pool,   // input: handle - CUDA memory pool
-    cudaStream_t exec_stream)  // input: handle - CUDA execution stream
+    int* d_dompairs,          // input: (2 * PAIRS_CAP,) - COO dominance pairs
+    int* d_dominatee,         // update: (N_mix,) - remaining domination count
+    int* d_fronts,            // update: (N_mix,) - front index per individual
+    int* d_new_front,         // update: (1,) - COO_QUEUE next-front discovery flag
+    int* d_asgn_cnt,          // update: (1,) - cumulative assignment count
+    ll dom_count_used,        // input: scalar - valid COO pair count
+    int N_mix,                // input: scalar - population size
+    int N,                    // input: scalar - target selected count
+    bool prefer_csr_queue,    // input: scalar - heuristic preference for CSR queue propagation
+    cudaMemPool_t exec_pool,  // input: scalar - CUDA memory pool
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
+)
 {
-    const bool force_coo_queue = env_flag_enabled("ASAP_NDSORT_FORCE_COO_QUEUE");
-    const bool force_csr_queue = env_flag_enabled("ASAP_NDSORT_FORCE_CSR_QUEUE");
+    const bool force_coo_queue = env_flag_enabled("CUDA_MOEA_NDSORT_FORCE_COO_QUEUE");
+    const bool force_csr_queue = env_flag_enabled("CUDA_MOEA_NDSORT_FORCE_CSR_QUEUE");
     const bool timing_enabled  = front_prop_timing_enabled();
     const bool use_csr_queue = force_csr_queue || (!force_coo_queue && prefer_csr_queue);
 
@@ -1305,7 +1301,7 @@ static std::pair<int, int> propagate_fronts_csr(
         if (timing_enabled) {
             if (force_csr_queue) {
                 std::cout << "[TIMING][ndsort][front_prop] forcing csr_queue path "
-                          << "(ASAP_NDSORT_FORCE_CSR_QUEUE=1)" << std::endl;
+                          << "(CUDA_MOEA_NDSORT_FORCE_CSR_QUEUE=1)" << std::endl;
             } else {
                 std::cout << "[TIMING][ndsort][front_prop] selecting csr_queue path" << std::endl;
             }
@@ -1317,7 +1313,7 @@ static std::pair<int, int> propagate_fronts_csr(
     if (timing_enabled) {
         if (force_coo_queue) {
             std::cout << "[TIMING][ndsort][front_prop] forcing coo_queue path "
-                      << "(ASAP_NDSORT_FORCE_COO_QUEUE=1)" << std::endl;
+                      << "(CUDA_MOEA_NDSORT_FORCE_COO_QUEUE=1)" << std::endl;
         } else {
             std::cout << "[TIMING][ndsort][front_prop] heuristic selects coo_queue path" << std::endl;
         }
@@ -1330,59 +1326,128 @@ static std::pair<int, int> propagate_fronts_csr(
                                 dom_count_used, N_mix, N, false, exec_stream);
 }
 
-/**
- * MODULE: Initial-generation non-dominated sorting.
- * PURPOSE: Run pair generation, dominatee counting, front-0 assignment, and front propagation for the first population.
- */
+bool ndsort_propagation_requested() {
+    return front_prop_timing_enabled() || env_flag_enabled("CUDA_MOEA_NDSORT_FORCE_COO_QUEUE") ||
+           env_flag_enabled("CUDA_MOEA_NDSORT_FORCE_CSR_QUEUE");
+}
+
+// Initialization, CV refresh and environmental selection differ only in
+// the number of rows required. A rejected accelerator leaves no state
+// for the general index to consume. It rebuilds from the original arrays.
+int rank_implicit_fronts(const float* cv, const float* fv, int* fronts, int* scratch,
+                         int* assigned, int m, int n, int needed,
+                         cudaMemPool_t pool, cudaStream_t stream, FrontIndex index) {
+    if (m < 1 || n < 1 || n > INT_MAX - 1024 || needed < 1 || needed > n)
+        throw std::invalid_argument("Invalid NSGA-III front dimensions or requested count");
+    // A point leaves the index if no live point is at least as good in
+    // every objective and strictly better in one. Ordered leaves index
+    // one or two axes and bound the other with an exact live minimum.
+    int cutoff = -1;
+    if (m == 2) {
+        if (index == FrontIndex::Hierarchical)
+            cutoff = large_fronts::hierarchy_2d::rank(cv, fv, fronts, scratch, assigned, n, needed, pool, stream);
+        else
+            cutoff = fronts_2d::compute(cv, fv, fronts, assigned, scratch, nullptr, 0, n, needed, pool, stream);
+    } else if (m == 3 && large_fronts::ordered_3d::worth_building(n)) {
+        const auto rank = index == FrontIndex::Hierarchical ? large_fronts::ordered_3d::rank<true>
+                                                            : large_fronts::ordered_3d::rank<false>;
+        cutoff = rank(cv, fv, fronts, scratch, assigned, n, needed, pool, stream);
+    }
+    if (cutoff >= 0) return cutoff;
+    return large_fronts::rank_general(cv, fv, fronts, scratch, assigned, m, n, needed, pool, stream);
+}
+
+// Select the first complete front without an edge list. The caller packs
+// the live columns into fv[m][n]. Both row buffers and output hold n ints.
+// The returned indices are ordered by their original population position.
+int select_spatial_front_zero(const float* cv, const float* fv, int* fronts, int* scratch,
+                              int* assigned, int* output, int m, int n,
+                              cudaMemPool_t pool, cudaStream_t stream) {
+    if (n <= 0) return 0;
+    large_fronts::rank(cv, fv, fronts, scratch, assigned, m, n, 1, pool, stream);
+    const cub::CountingInputIterator<int> ids(0);
+    const auto first = [fronts] __device__ (int i) { return fronts[i] == 0; };
+    size_t bytes = 0;
+    CUDA_CHECK(cub::DeviceSelect::If(nullptr, bytes, ids, output, assigned, n, first, stream));
+    void* temp = scratch;
+    if (bytes > size_t(n) * sizeof(int))
+        CUDA_CHECK(cudaMallocFromPoolAsync(&temp, bytes, pool, stream));
+    CUDA_CHECK(cub::DeviceSelect::If(temp, bytes, ids, output, assigned, n, first, stream));
+    if (temp != scratch) CUDA_CHECK(cudaFreeAsync(temp, stream));
+    int count;
+    CUDA_CHECK(cudaMemcpyAsync(&count, assigned, sizeof(int), cudaMemcpyDeviceToHost, stream));
+    CUDA_CHECK(cudaStreamSynchronize(stream));
+    return count;
+}
+
+// Ranks the initial population by constraint dominance and initializes propagation-path history.
+// return: scalar - final assigned front index
 int run_ndsort_init(
-    cudaStreamSync cuda_streams,    // input: struct - CUDA stream/event bundle
-    float* d_cv,                    // input: (N,) - constraint violations
-    float* d_fv,                    // input: (M, N) - objective values
-    int* d_fronts,                  // output: (N,) - front index per individual
-    int* d_dompairs_init,           // buffer: (2 * PAIRS_CAP_INIT,) - COO dominance pairs
-    int* d_dominatee_init,          // buffer: (N,) - domination count per individual
-    ll* d_dom_cnt,                  // buffer: (1,) - total pair count (64-bit)
-    int* d_asgn_cnt,                // buffer: (1,) - cumulative assignment count
-    int* d_new_front,               // buffer: (1,) - next-front discovery flag
-    ll PAIRS_CAP_INIT,              // input: scalar - pair buffer capacity
-    int M,                          // input: scalar - objective count
-    int N,                          // input: scalar - population size
-    cudaMemPool_t exec_pool         // input: handle - CUDA memory pool
+    cudaStreamSync cuda_streams,  // input: object - CUDA stream and synchronization-event bundle; execution stream orders allocations and kernels
+    float* d_cv,                  // input: (N,) - device constraint violations
+    float* d_fv,                  // input: (M, N) - device objective-major fitness matrix
+    int* d_fronts,                // output: (N,) - device zero-based nondomination front indices
+    int* d_dompairs_init,         // buffer: (2 * PAIRS_CAP_INIT,) - COO pairs; null for grouped graphs or exact-sized three-objective workspace
+    int* d_dominatee_init,        // buffer: (N,) - device incoming domination counts
+    ll* d_dom_cnt,                // buffer: (1,) - device total number of discovered dominance edges
+    int* d_asgn_cnt,              // buffer: (1,) - device cumulative count of assigned individuals
+    int* d_new_front,             // buffer: (1,) - device flag recording discovery of another front
+    ll PAIRS_CAP_INIT,            // input: scalar - initial COO capacity measured in dominance pairs
+    int M,                        // input: scalar - objective count
+    int N,                        // input: scalar - population size
+    cudaMemPool_t exec_pool,      // input: scalar - CUDA memory pool
+    bool allow_spatial            // input: caller permits a -1 edge count on the linear-space path
 )
-{   
+{
     // Start a new front-propagation routing epoch and seed it with the init-stage observation below.
     reset_front_prop_path_heuristic_state();
 
     cudaStream_t& exec_stream = cuda_streams.exec_stream;
+    // Initial full ranking can otherwise hold more COO edges than the
+    // two decision matrices together, even when later fronts are sparse.
+    if (!d_dompairs_init && use_spatial_rank(M, N, allow_spatial)) {
+        CUDA_CHECK(cudaMemsetAsync(d_dom_cnt, -1, LL_SIZE, exec_stream));
+        return large_fronts::rank(d_cv, d_fv, d_fronts, d_dominatee_init, d_asgn_cnt,
+                                  M, N, N, exec_pool, exec_stream);
+    }
     // Use async memset on exec_stream to maintain async execution
     CUDA_CHECK(cudaMemsetAsync(d_fronts,         -1,     N * INT_SIZE, exec_stream));
     CUDA_CHECK(cudaMemsetAsync(d_dominatee_init,  0,     N * INT_SIZE, exec_stream));
     CUDA_CHECK(cudaMemsetAsync(d_dom_cnt,         0,          LL_SIZE, exec_stream));
     CUDA_CHECK(cudaMemsetAsync(d_asgn_cnt,        0,         INT_SIZE, exec_stream));
-     
+
     int is_new_front = 1;
     CUDA_CHECK(cudaMemcpyAsync(d_new_front, &is_new_front, INT_SIZE, cudaMemcpyHostToDevice, exec_stream));
 
-    // ===== Step 2: Compute dominance relationships =====
-    compute_dompairs(d_cv, d_fv, d_dompairs_init, d_dom_cnt, N, M, PAIRS_CAP_INIT, exec_stream);
-
-    // ===== Step 3: Count dominatees =====
-    ll h_dom_count_init = 0;
-    CUDA_CHECK(cudaStreamSynchronize(exec_stream));
-    CUDA_CHECK(cudaMemcpy(&h_dom_count_init, d_dom_cnt, LL_SIZE, cudaMemcpyDeviceToHost));
-
+    if (!d_dompairs_init && use_front_graph(M, N)) {
+        unsigned* graph;
+        CUDA_CHECK(cudaMallocFromPoolAsync(&graph, size_t(N) * (N / WS) * sizeof(unsigned), exec_pool, exec_stream));
+        const int cutoff = rank_front_graph(d_cv, d_fv, d_fronts, graph, d_dominatee_init, d_dom_cnt,
+                                            d_asgn_cnt, M, N, N, exec_pool, exec_stream);
+        CUDA_CHECK(cudaFreeAsync(graph, exec_stream));
+        update_front_prop_path_heuristic_from_iter_count(cutoff);
+        return cutoff;
+    }
+    if (!d_dompairs_init && M == 2 && N >= 4096) {
+        const int cutoff = fronts_2d::compute(d_cv, d_fv, d_fronts, d_asgn_cnt, d_dominatee_init,
+                                               d_dom_cnt, PAIRS_CAP_INIT, N, N, exec_pool, exec_stream);
+        CUDA_CHECK(cudaMemsetAsync(d_dominatee_init, 0, size_t(N) * sizeof(int), exec_stream));
+        if (cutoff >= 0) {
+            update_front_prop_path_heuristic_from_iter_count(cutoff);
+            return cutoff;
+        }
+        CUDA_CHECK(cudaMemsetAsync(d_fronts, -1, size_t(N) * sizeof(int), exec_stream));
+    }
+    const bool own_pairs = !d_dompairs_init && (M == 2 || M == 3);
+    if (own_pairs) d_dompairs_init = allocate_coo(d_cv, d_fv, d_dom_cnt, N, M, PAIRS_CAP_INIT, exec_pool, exec_stream);
+    const ll h_dom_count_init = build_counted_dompairs(d_cv, d_fv, d_dompairs_init, d_dom_cnt,
+                                                      d_dominatee_init, N, M, PAIRS_CAP_INIT, exec_stream);
     if (h_dom_count_init > PAIRS_CAP_INIT) {
         std::cout << "[WARNING] Init dominance pairs overflow: " << h_dom_count_init
                   << " > " << PAIRS_CAP_INIT << ". Results may be approximate." << std::endl;
     }
     const ll dom_count_used = min(h_dom_count_init, PAIRS_CAP_INIT);
-    if (dom_count_used > 0) {
-        constexpr int BLK_SIZE = 256;
-        const int GRID_SIZE    = (dom_count_used + BLK_SIZE - 1) / BLK_SIZE;
-        count_dominatee_from_dompairs_kernel<<<GRID_SIZE, BLK_SIZE, 0, exec_stream>>>(d_dompairs_init, d_dominatee_init, dom_count_used, N);
-        CUDA_CHECK(cudaGetLastError());
-    } else {
-        // Zero dominance pairs is a valid state (all mutually non-dominated); avoid <<<0,...>>> launch.
+    if (dom_count_used == 0) {
         std::cout << "[INFO][ndsort_init] dom_count_used=0 (N=" << N
                   << ", M=" << M
                   << ", h_dom_count_init=" << h_dom_count_init
@@ -1396,35 +1461,61 @@ int run_ndsort_init(
 
     update_front_prop_path_heuristic_from_iter_count(iter_count);
     std::cout << "intial NDS iter_count is " << iter_count << std::endl;
+    if (own_pairs) CUDA_CHECK(cudaFreeAsync(d_dompairs_init, exec_stream));
     return max_front;
 }
 // ==================================================================================================================== //
-/**
- * MODULE: Main non-dominated sorting routine.
- * PURPOSE: Run adaptive COO/CSR non-dominated sorting for the mixed population during iterative evolution.
- */
+// MODULE: Main non-dominated sorting routine.
+// PURPOSE: Run adaptive COO/CSR non-dominated sorting for the mixed population during iterative evolution.
 // ================================================================================================================================
+// Ranks the merged population using the selected COO or packed dominance representation.
+// return: scalar - cutoff front index containing the selection boundary
 int run_ndsort(
-    float* d_mixcv,                 // input: (N_mix,) - constraint violations
-    float* d_mixfv,                 // input: (M, N_mix) - objective values
-    int* d_mixfronts,               // output: (N_mix,) - front index per individual
-    int* d_dompairs,                // buffer: (2 * PAIRS_CAP,) - COO dominance pairs
-    uint32_t* d_dominatee_mask,     // buffer: (N_mix, N_tiles) - CSR domination bitmask
-    int* d_dominatee,               // buffer: (N_mix,) - domination count per individual
-    ll* d_dom_cnt,                  // buffer: (1,) - total pair count (64-bit)
-    int* d_asgn_cnt,                // buffer: (1,) - cumulative assignment count
-    int* d_new_front,               // buffer: (1,) - next-front discovery flag
-    ll PAIRS_CAP,                   // input: scalar - pair buffer capacity
-    bool& use_prop_free_mode,       // update: scalar - toggle prop-free (dominatee-bitmask) mode
-    int n_iter,                     // input: scalar - current iteration index
-    int N_iter,                     // input: scalar - total iteration count
-    int M,                          // input: scalar - objective count
-    int N,                          // input: scalar - target selected count
-    cudaStream_t exec_stream,       // input: handle - CUDA execution stream
-    cudaMemPool_t exec_pool         // input: handle - CUDA memory pool
+    float* d_mixcv,              // input: (N_mix,) - constraint violations
+    float* d_mixfv,              // input: (M, N_mix) - objective values
+    int* d_mixfronts,            // output: (N_mix,) - front index per individual
+    int* d_dompairs,             // buffer: (2 * PAIRS_CAP,) - COO pairs; null for grouped graphs or exact-sized three-objective fallback
+    uint32_t* d_dominatee_mask,  // buffer: (N_mix, ceil(N_mix / WS)) - packed incoming edges; nullable for existence-only and lazy graph paths
+    int* d_dominatee,            // buffer: (N_mix,) - domination count, or a presence flag on the three-objective query path
+    ll* d_dom_cnt,               // buffer: (1,) - COO edge count or a conservative bound for an existence-only query
+    int* d_asgn_cnt,             // buffer: (1,) - cumulative assignment count
+    int* d_new_front,            // buffer: (1,) - next-front discovery flag
+    ll PAIRS_CAP,                // input: scalar - pair buffer capacity
+    bool& use_prop_free_mode,    // update: scalar - toggle prop-free (dominatee-bitmask) mode
+    int n_iter,                  // input: scalar - current iteration index
+    int N_iter,                  // input: scalar - total iteration count
+    int M,                       // input: scalar - objective count
+    int N,                       // input: scalar - target selection count; merged arrays have N_mix = 2 * N columns
+    cudaStream_t exec_stream,    // input: scalar - CUDA stream ordering all queued work
+    cudaMemPool_t exec_pool,     // input: scalar - CUDA memory pool
+    bool allow_spatial           // input: caller permits a -1 edge count on the linear-space path
 )
-{   
+{
     const int N_mix = 2 * N;
+    if (!d_dompairs && use_spatial_rank(M, N, allow_spatial)) {
+        CUDA_CHECK(cudaMemsetAsync(d_dom_cnt, -1, LL_SIZE, exec_stream));
+        return large_fronts::rank(d_mixcv, d_mixfv, d_mixfronts, d_dominatee, d_asgn_cnt,
+                                  M, N_mix, N, exec_pool, exec_stream);
+    }
+    if (!d_dompairs && use_front_graph(M, N_mix)) {
+        // At high dimension the first front often fills the entire parent
+        // population. Only materialize the graph if the proof fails.
+        unsigned* graph = d_dominatee_mask;
+        if (!graph) {
+            if (N_mix % 512 == 0) {
+                const int cutoff = front_index::rank<true>(
+                    d_mixcv, d_mixfv, d_mixfronts, nullptr, d_dominatee, d_dom_cnt, d_asgn_cnt,
+                    M, N_mix, N, exec_pool, exec_stream);
+                if (cutoff >= 0) return cutoff;
+            }
+            CUDA_CHECK(cudaMallocFromPoolAsync(&graph, size_t(N_mix) * (N_mix / WS) * sizeof(unsigned),
+                                                exec_pool, exec_stream));
+        }
+        const int cutoff = rank_front_graph(d_mixcv, d_mixfv, d_mixfronts, graph, d_dominatee,
+                                            d_dom_cnt, d_asgn_cnt, M, N_mix, N, exec_pool, exec_stream);
+        if (!d_dominatee_mask) CUDA_CHECK(cudaFreeAsync(graph, exec_stream));
+        return cutoff;
+    }
     // ===== Step 1: Configure switching mechanism parameters =====
     constexpr int HISTORY_WINDOW       = 5;
     constexpr float PROGRESS_THRESHOLD = 5.0f;
@@ -1444,30 +1535,65 @@ int run_ndsort(
     CUDA_CHECK(cudaMemcpyAsync(d_new_front, &is_new_front, INT_SIZE, cudaMemcpyHostToDevice, exec_stream));
 
     // ===== Step 3: Compute dominance relationships (COO or CSR mode) =====
+    // A preceding generation with cutoff zero makes a first-front query worthwhile.
+    // When replacing a COO pass, also certify that its edge buffer could not have overflowed.
+    const bool certify_coo = !use_prop_free_mode && !d_dominatee_mask && M == 3 &&
+                             n_iter > 0 && iter_count_window[0] == 0;
+    const bool query_front_zero = use_prop_free_mode || certify_coo;
     ll  h_dom_count = 0;
     ll  dom_count_used = 0;
-    if (!use_prop_free_mode) {
-        compute_dompairs(d_mixcv, d_mixfv, d_dompairs, d_dom_cnt, N_mix, M, PAIRS_CAP, exec_stream);
-
-        // Synchronize before D2H copy to ensure d_dom_cnt is ready
-        CUDA_CHECK(cudaStreamSynchronize(exec_stream));
-        CUDA_CHECK(cudaMemcpy(&h_dom_count, d_dom_cnt, LL_SIZE, cudaMemcpyDeviceToHost));
-
-        if (h_dom_count > PAIRS_CAP) {
-            std::cout << "[WARNING] Dominance pairs overflow: " << h_dom_count
-                      << " > " << PAIRS_CAP << ". Results may be approximate." << std::endl;
-        }
-        dom_count_used = min(h_dom_count, PAIRS_CAP);
-
-        count_dominatee_from_dompairs(d_dompairs, d_dominatee, dom_count_used, N_mix, exec_stream);
-    } else {
-        // printf("branch CSR");
-        compute_dominatee_bitmask(d_mixcv, d_mixfv, d_dominatee_mask, N_mix, M, exec_stream);
-        count_dominatee_from_bitmask(d_dominatee_mask, d_dominatee, N_mix, exec_stream);
-        h_dom_count = thrust::reduce(thrust::cuda::par.on(exec_stream), 
-                                    d_dominatee, d_dominatee + N_mix,  0LL, thrust::plus<ll>());
+    const bool own_pairs = !d_dompairs && (M == 2 || M == 3);
+    auto ensure_coo = [&]() {
+        if (own_pairs && !d_dompairs)
+            d_dompairs = allocate_coo(d_mixcv, d_mixfv, d_dom_cnt, N_mix, M, PAIRS_CAP, exec_pool, exec_stream);
+    };
+    int layered_cutoff = -1;
+    if (!d_dompairs && M == 2 && N_mix >= 4096 && !ndsort_propagation_requested()) {
+        // Zero capacity counts the graph without emitting edges. Preserve the
+        // original fallback for overflowing COO inputs and non-feasible rows.
+        layered_cutoff = fronts_2d::compute(d_mixcv, d_mixfv, d_mixfronts, d_asgn_cnt, d_dominatee,
+                                            d_dom_cnt, PAIRS_CAP, N_mix, N, exec_pool, exec_stream, query_front_zero);
+        CUDA_CHECK(cudaMemsetAsync(d_dominatee, 0, size_t(N_mix) * sizeof(int), exec_stream));
+        if (layered_cutoff < 0) CUDA_CHECK(cudaMemsetAsync(d_mixfronts, -1, size_t(N_mix) * sizeof(int), exec_stream));
     }
-    
+    if (!query_front_zero && M == 3 && !d_dominatee_mask &&
+        (n_iter == 0 || iter_count_window[0] <= 16) &&
+        !ndsort_propagation_requested()) {
+        layered_cutoff = front_zero_3d::compute(d_mixcv, d_mixfv, d_dominatee, N_mix, exec_pool, exec_stream,
+            reinterpret_cast<ull*>(d_dom_cnt), d_mixfronts, d_asgn_cnt, PAIRS_CAP, 16);
+        if (layered_cutoff < 0) {
+            CUDA_CHECK(cudaMemsetAsync(d_asgn_cnt, 0, sizeof(int), exec_stream));
+            CUDA_CHECK(cudaMemsetAsync(d_mixfronts, -1, size_t(N_mix) * sizeof(int), exec_stream));
+            CUDA_CHECK(cudaMemsetAsync(d_dominatee, 0, size_t(N_mix) * sizeof(int), exec_stream));
+        }
+    }
+    if (layered_cutoff < 0) {
+        if (!query_front_zero) {
+            ensure_coo();
+            h_dom_count = build_counted_dompairs(d_mixcv, d_mixfv, d_dompairs, d_dom_cnt,
+                                                 d_dominatee, N_mix, M, PAIRS_CAP, exec_stream);
+
+            if (h_dom_count > PAIRS_CAP) {
+                std::cout << "[WARNING] Dominance pairs overflow: " << h_dom_count
+                          << " > " << PAIRS_CAP << ". Results may be approximate." << std::endl;
+            }
+            dom_count_used = min(h_dom_count, PAIRS_CAP);
+        } else if (M == 3 && !d_dominatee_mask) {
+            front_zero_3d::compute(d_mixcv, d_mixfv, d_dominatee, N_mix, exec_pool, exec_stream,
+                                   certify_coo ? reinterpret_cast<ull*>(d_dom_cnt) : nullptr);
+        } else {
+            // Only the prop-free query may need a bit matrix on the 2D path.
+            uint32_t* mask = d_dominatee_mask;
+            if (!mask) {
+                const size_t words = size_t(N_mix) * ((N_mix + WS - 1) / WS);
+                CUDA_CHECK(cudaMallocFromPoolAsync(&mask, words * sizeof(uint32_t), exec_pool, exec_stream));
+            }
+            compute_dominatee_bitmask(d_mixcv, d_mixfv, mask, N_mix, M, exec_stream);
+            count_dominatee_from_bitmask(mask, d_dominatee, N_mix, exec_stream);
+            if (!d_dominatee_mask) CUDA_CHECK(cudaFreeAsync(mask, exec_stream));
+        }
+    }
+
     // ===== Step 4+5+6: Front assignment + propagation =====
     int max_front = 0;
     int iter_count = 0;
@@ -1491,7 +1617,10 @@ int run_ndsort(
                   << " (" << reason << ")" << std::endl;
     }
 
-    if (!use_prop_free_mode) {
+    if (layered_cutoff >= 0) {
+        max_front = iter_count = layered_cutoff;
+        ran_front_propagation = true;
+    } else if (!query_front_zero) {
         // COO pair path: choose CSR_QUEUE or COO_QUEUE propagation.
         ran_front_propagation = true;
         time_function("propagate_fronts", [&]() {
@@ -1506,28 +1635,36 @@ int run_ndsort(
         // Bitmask path: check if front-0 covers N
         int h_asgn_count = 0;
         initialize_front(d_dominatee, d_mixfronts, d_asgn_cnt, N_mix, exec_stream);
+        CUDA_CHECK(cudaMemcpyAsync(&h_asgn_count, d_asgn_cnt, INT_SIZE, cudaMemcpyDeviceToHost, exec_stream));
+        ll edge_upper_bound = 0;
+        if (certify_coo) {
+            CUDA_CHECK(cudaMemcpyAsync(&edge_upper_bound, d_dom_cnt, LL_SIZE, cudaMemcpyDeviceToHost, exec_stream));
+        }
         CUDA_CHECK(cudaStreamSynchronize(exec_stream));
-        CUDA_CHECK(cudaMemcpy(&h_asgn_count, d_asgn_cnt, INT_SIZE, cudaMemcpyDeviceToHost));
 
-        if (h_asgn_count >= N) {
+        if (h_asgn_count >= N && (!certify_coo || edge_upper_bound <= PAIRS_CAP)) {
             // Prop-free fast path: front-0 covers the target population.
             max_front = 0;
             iter_count = 0;
+            ran_front_propagation = certify_coo;
         } else {
             // Prop-free fallback: recompute COO pairs and run front propagation.
-            std::cout << "prop-free mode fallback is triggered "
-                      << "(iteration round = " << n_iter << ")" << std::endl;
+            if (use_prop_free_mode) {
+                std::cout << "prop-free mode fallback is triggered "
+                          << "(iteration round = " << n_iter << ")" << std::endl;
+            }
             CUDA_CHECK(cudaMemsetAsync(d_mixfronts, -1, N_mix * INT_SIZE, exec_stream));
             CUDA_CHECK(cudaMemsetAsync(d_dominatee,  0, N_mix * INT_SIZE, exec_stream));
             CUDA_CHECK(cudaMemsetAsync(d_asgn_cnt,   0,       INT_SIZE, exec_stream));
 
-            compute_dompairs(d_mixcv, d_mixfv, d_dompairs, d_dom_cnt, N_mix, M, PAIRS_CAP, exec_stream);
-
-            CUDA_CHECK(cudaStreamSynchronize(exec_stream));
-            CUDA_CHECK(cudaMemcpy(&h_dom_count, d_dom_cnt, LL_SIZE, cudaMemcpyDeviceToHost));
+            ensure_coo();
+            h_dom_count = build_counted_dompairs(d_mixcv, d_mixfv, d_dompairs, d_dom_cnt,
+                                                 d_dominatee, N_mix, M, PAIRS_CAP, exec_stream);
+            if (certify_coo && h_dom_count > PAIRS_CAP) {
+                std::cout << "[WARNING] Dominance pairs overflow: " << h_dom_count
+                          << " > " << PAIRS_CAP << ". Results may be approximate." << std::endl;
+            }
             dom_count_used = min(h_dom_count, PAIRS_CAP);
-
-            count_dominatee_from_dompairs(d_dompairs, d_dominatee, dom_count_used, N_mix, exec_stream);
 
             ran_front_propagation = true;
             time_function("propagate_fronts", [&]() {
@@ -1569,49 +1706,45 @@ int run_ndsort(
     if (ran_front_propagation) {
         update_front_prop_path_heuristic_from_iter_count(iter_count);
     }
-    
+
+    if (own_pairs && d_dompairs) CUDA_CHECK(cudaFreeAsync(d_dompairs, exec_stream));
     return max_front;
 }
 
-/**
- * MODULE: Front-mask generation kernel.
- * PURPOSE: Split `d_fronts` into binary masks for prior fronts and the last selected front.
- */
-__global__ void nds_frontmask_kernel(
-    const int* __restrict__ d_fronts, // input: (N_mix,) - front index per individual
-    int* __restrict__ d_prior_mask,   // output: (N_mix,) - mask for fronts < max_front
-    int* __restrict__ d_last_mask,    // output: (N_mix,) - mask for front == max_front
-    int N_mix,                        // input: scalar - population size
-    int max_front                     // input: scalar - last selected front index
-)
-{
-    // ===== Step 1: Calculate global thread index =====
-    int tid = blockIdx.x * blockDim.x + threadIdx.x;
-    if (tid >= N_mix) return;
-    
-    // ===== Step 2: Read front level and compute masks =====
-    int front = d_fronts[tid];
-    
-    d_prior_mask[tid] = (front >= 0 && front < max_front) ? 1 : 0;
-    d_last_mask[tid]  = (front == max_front) ? 1 : 0;
-}
+namespace {
 
-/**
- * MODULE: Thrust mask-index extraction.
- * PURPOSE: Gather indices of non-zero mask entries on the specified CUDA stream.
- */
+// Each input contributes at most one count. N_mix fits in int, so the low half cannot carry.
+struct CountFrontMasks {
+    const int* fronts;
+    int* prior_mask;
+    int* last_mask;
+    int cutoff;
+
+    __device__ ull operator()(int i) const {
+        const int front = fronts[i];
+        const unsigned prior = front >= 0 && front < cutoff;
+        const unsigned last = front == cutoff;
+        prior_mask[i] = prior;
+        last_mask[i] = last;
+        return (static_cast<ull>(prior) << 32) | last;
+    }
+};
+
+}  // namespace
+
+// Compacts nonzero mask positions into device population indices.
 void extract_mask_idx_thrust(
-    const int* d_mask,         // input: (N_mix,) - binary selection mask
-    int* d_mask_idx,           // output: (N_count,) - indices with non-zero mask
-    int N_mix,                 // input: scalar - mask length
-    int N_count,               // input: scalar - expected output length
-    cudaStream_t exec_stream   // input: handle - CUDA execution stream
+    const int* d_mask,        // input: (N_mix,) - binary selection mask
+    int* d_mask_idx,          // output: (N_count,) - indices with non-zero mask
+    int N_mix,                // input: scalar - mask length
+    int N_count,              // input: scalar - expected selected count; not read or checked by this implementation
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
 )
 {
     // ===== Step 1: Wrap device pointers with Thrust iterators =====
     thrust::device_ptr<const int> bitmask_ptr(d_mask);
     thrust::device_ptr<int> out_ptr(d_mask_idx);
-    
+
     // ===== Step 2: Generate sequence and copy selected indices =====
     thrust::counting_iterator<int> idx_first(0);
     thrust::counting_iterator<int> idx_last = idx_first + N_mix;
@@ -1619,118 +1752,226 @@ void extract_mask_idx_thrust(
     // Execute on specified stream instead of default stream
     thrust::copy_if(
         thrust::cuda::par.on(exec_stream),  // execution policy with stream
-        idx_first, 
-        idx_last, 
-        bitmask_ptr, 
-        out_ptr, 
+        idx_first,
+        idx_last,
+        bitmask_ptr,
+        out_ptr,
         cuda::std::identity{}
     );
     CUDA_CHECK(cudaGetLastError());
 }
 
 // ================================================================================== //
-/**
- * MODULE: NDS mask-size computation.
- * PURPOSE: Build prior/last masks and count `N_prior`, `N_last`, `N_nds`, `N_rem` for selection.
- */
-NumNDSData get_nds_mask_size(
-    int* d_mixfronts,           // input: (N_mix,) - front index per individual
-    int* d_prior_mask,          // output: (N_mix,) - mask for fronts < max_front
-    int* d_last_mask,           // output: (N_mix,) - mask for front == max_front
-    int max_front,              // input: scalar - last selected front index
-    int N,                      // input: scalar - target selected count
-    cudaStream_t exec_stream    // input: handle - CUDA execution stream
-)
-{   
-    const int N_mix = 2 * N;
-    // ===== Step 2: Configure and launch bitmask generation kernel =====
-    constexpr int BLK_SIZE_NL = 256;
-    const int GRID_SIZE_NL = (N_mix + BLK_SIZE_NL - 1) / BLK_SIZE_NL;
-    
-    nds_frontmask_kernel<<<GRID_SIZE_NL, BLK_SIZE_NL, 0, exec_stream>>>(
-        d_mixfronts, d_prior_mask, d_last_mask, N_mix, max_front
-    );
+// Builds prior/cutoff-front masks and counts candidates and remaining selection slots.
+// return: object - prior-front, cutoff-front, remaining-slot, and combined candidate counts
+namespace {
+constexpr int prefix_threads = packed_tile_words;
+
+__global__ void front_words(const int* fronts, unsigned* prior, unsigned* last, int cutoff, int n) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    const int f = i < n ? fronts[i] : -1;
+    const unsigned p = __ballot_sync(0xffffffffu, f >= 0 && f < cutoff);
+    const unsigned l = __ballot_sync(0xffffffffu, i < n && f == cutoff);
+    if (i < n && threadIdx.x % WS == 0) { prior[i / WS] = p; last[i / WS] = l; }
+}
+
+// Reserve the first prefix slot in each tile for its subtotal and then
+// its exclusive starting offset. No extra allocation or global atomics.
+__global__ void count_word_tiles(unsigned* prior, unsigned* last, int words) {
+    using Sum = cub::BlockReduce<ull, prefix_threads>;
+    __shared__ typename Sum::TempStorage temp;
+    const int first = blockIdx.x * prefix_threads, i = first + threadIdx.x;
+    ull count = 0;
+    if (i < words) {
+        count = ull(__popc(prior[i])) << 32;
+        if (last) count |= unsigned(__popc(last[i]));
+    }
+    const ull total = Sum(temp).Sum(count);
+    if (!threadIdx.x) {
+        prior[words + first] = total >> 32;
+        if (last) last[words + first] = unsigned(total);
+    }
+}
+
+__global__ void prefix_word_tiles(unsigned* prior, unsigned* last, int words) {
+    using Scan = cub::BlockScan<ull, 256>;
+    __shared__ typename Scan::TempStorage scan;
+    const int tiles = (words + prefix_threads - 1) / prefix_threads;
+    ull carry = 0;
+    for (int start = 0; start < tiles; start += 256) {
+        const int i = (start + threadIdx.x) * prefix_threads;
+        ull total = 0, prefix, sum;
+        if (i < words) {
+            total = ull(prior[words + i]) << 32;
+            if (last) total |= last[words + i];
+        }
+        Scan(scan).ExclusiveSum(total, prefix, sum);
+        prefix += carry;
+        carry += sum;
+        if (i < words) {
+            prior[words + i] = prefix >> 32;
+            if (last) last[words + i] = unsigned(prefix);
+        }
+        __syncthreads();
+    }
+}
+
+template<bool Tiled>
+__global__ void scan_front_words(unsigned* prior, unsigned* last, int nwords) {
+    using Sum = cub::BlockReduce<ull, prefix_threads>;
+    using Scan = cub::BlockScan<ull, prefix_threads>;
+    __shared__ typename Sum::TempStorage sum;
+    __shared__ typename Scan::TempStorage scan;
+    __shared__ ull begin;
+    const int first = blockIdx.x * prefix_threads, tid = threadIdx.x;
+    if constexpr (Tiled) {
+        if (!tid) begin = (ull(prior[nwords + first]) << 32) | last[nwords + first];
+    } else {
+        ull local = 0;
+        for (int j = tid; j < first; j += prefix_threads)
+            local += (ull(__popc(prior[j])) << 32) | unsigned(__popc(last[j]));
+        const ull total = Sum(sum).Sum(local);
+        if (!tid) begin = total;
+    }
+    __syncthreads();
+    const int word = first + tid;
+    const ull count = word < nwords ? (ull(__popc(prior[word])) << 32) | unsigned(__popc(last[word])) : 0;
+    ull pos;
+    Scan(scan).ExclusiveSum(count, pos);
+    pos += begin;
+    if (word < nwords) {
+        prior[nwords + word] = pos >> 32;
+        last[nwords + word] = unsigned(pos);
+        if (word == nwords - 1) {
+            prior[2 * nwords] = (pos + count) >> 32;
+            prior[2 * nwords + 1] = unsigned(pos + count);
+        }
+    }
+}
+
+__global__ void gather_front_words(const float* fv, const unsigned* prior, const unsigned* last,
+                                   int* indices, float* selected, int n, int m, int nprior, int nselected) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const int word = i / WS, nwords = (n + WS - 1) / WS;
+    const unsigned bit = 1u << (i % WS);
+    const unsigned p = prior[word], l = last[word];
+    if (!((p | l) & bit)) return;
+    const int pos = (p & bit) ? prior[nwords + word] + __popc(p & (bit - 1))
+                              : nprior + last[nwords + word] + __popc(l & (bit - 1));
+    indices[pos] = i;
+    for (int k = 0; k < m; ++k) {
+        selected[size_t(k) * nselected + pos] = fv[size_t(k) * n + i];
+    }
+}
+}  // namespace
+
+void prefix_packed_tiles(unsigned* prior, unsigned* last, int words, cudaStream_t stream) {
+    count_word_tiles<<<(words + prefix_threads - 1) / prefix_threads, prefix_threads, 0, stream>>>(prior, last, words);
+    prefix_word_tiles<<<1, 256, 0, stream>>>(prior, last, words);
     CUDA_CHECK(cudaGetLastError());
-    
-    // ===== Step 3: Count selected individuals using Thrust (on exec_stream) =====
-    thrust::device_ptr<int> prior_mask_ptr(d_prior_mask);
-    thrust::device_ptr<int> last_mask_ptr(d_last_mask);
-    
-    NumNDSData num_ndsdata;  // update: struct - {N_nds, N_prior, N_last, N_rem} 
-    // Execute reductions on specified stream
-    num_ndsdata.N_prior = thrust::reduce(
-        thrust::cuda::par.on(exec_stream),
-        prior_mask_ptr, 
-        prior_mask_ptr + N_mix, 
-        0
-    );
+}
+
+NumNDSData count_packed_fronts(const int* fronts, int* prior, int* last, int cutoff, int n, cudaStream_t stream) {
+    const int mixed = 2 * n, words = (mixed + WS - 1) / WS;
+    auto* p = reinterpret_cast<unsigned*>(prior);
+    auto* l = reinterpret_cast<unsigned*>(last);
+    front_words<<<(mixed + 255) / 256, 256, 0, stream>>>(fronts, p, l, cutoff, mixed);
+    const int tiles = (words + prefix_threads - 1) / prefix_threads;
+    if (use_large_fronts(n)) {
+        prefix_packed_tiles(p, l, words, stream);
+        scan_front_words<true><<<tiles, prefix_threads, 0, stream>>>(p, l, words);
+    } else {
+        scan_front_words<false><<<tiles, prefix_threads, 0, stream>>>(p, l, words);
+    }
+    CUDA_CHECK(cudaGetLastError());
+    int counts[2];
+    CUDA_CHECK(cudaMemcpyAsync(counts, p + 2 * words, sizeof(counts), cudaMemcpyDeviceToHost, stream));
+    CUDA_CHECK(cudaStreamSynchronize(stream));
+    return {counts[0], counts[1], n - counts[0], counts[0] + counts[1]};
+}
+
+void gather_packed_fronts(const float* fv, const int* prior, const int* last, int* indices, float* selected,
+                          int n, int m, const NumNDSData& counts, cudaStream_t stream) {
+    const int mixed = 2 * n;
+    gather_front_words<<<(mixed + 255) / 256, 256, 0, stream>>>(fv, reinterpret_cast<const unsigned*>(prior),
+        reinterpret_cast<const unsigned*>(last), indices, selected, mixed, m, counts.N_prior, counts.N_nds);
+    CUDA_CHECK(cudaGetLastError());
+}
+
+NumNDSData get_nds_mask_size(
+    int* d_mixfronts,         // input: (N_mix,) - front index per individual
+    int* d_prior_mask,        // output: (N_mix,) - mask for fronts < max_front
+    int* d_last_mask,         // output: (N_mix,) - mask for front == max_front
+    int max_front,            // input: scalar - last selected front index
+    int N,                    // input: scalar - target selection count; merged arrays have N_mix = 2 * N columns
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
+)
+{
+    const int N_mix = 2 * N;
+    const thrust::counting_iterator<int> first(0);
+    const ull counts = thrust::transform_reduce(
+        thrust::cuda::par.on(exec_stream), first, first + N_mix,
+        CountFrontMasks{d_mixfronts, d_prior_mask, d_last_mask, max_front}, 0ULL, thrust::plus<ull>());
     CUDA_CHECK(cudaGetLastError());
 
-    num_ndsdata.N_last = thrust::reduce(
-        thrust::cuda::par.on(exec_stream),
-        last_mask_ptr,  
-        last_mask_ptr + N_mix, 
-        0
-    );
-    CUDA_CHECK(cudaGetLastError());
-    
+    NumNDSData num_ndsdata;
+    num_ndsdata.N_prior = static_cast<int>(counts >> 32);
+    num_ndsdata.N_last = static_cast<int>(counts & 0xffffffffu);
     num_ndsdata.N_rem = N - num_ndsdata.N_prior;
     num_ndsdata.N_nds = num_ndsdata.N_prior + num_ndsdata.N_last;
 
     return num_ndsdata;
 }
 // ========================================================================================= //
-/**
- * MODULE: NDS fitness gather kernel.
- * PURPOSE: Gather selected individuals from `d_mixfv` into compact `d_ndsfv` using index indirection.
- */
-template<int M>
+// Gathers objective columns using selected indices in merged-population space.
+template<
+    int M // input: scalar - compile-time objective count
+>
 __global__ void ndsfit_extraction_kernel(
-    const float* __restrict__ d_mixfv,    // input: (M, N_mix) - source objective values
-    const int* __restrict__ d_nds_gidx,   // input: (N_nds,) - selected global indices
-    float* __restrict__ d_ndsfv,          // output: (M, N_nds) - gathered objective values
-    int N_nds,                            // input: scalar - selected count
-    int N_mix                             // input: scalar - source population size
+    const float* __restrict__ d_mixfv,   // input: (M, N_mix) - source objective values
+    const int* __restrict__ d_nds_gidx,  // input: (N_nds,) - selected global indices
+    float* __restrict__ d_ndsfv,         // output: (M, N_nds) - gathered objective values
+    int N_nds,                           // input: scalar - selected count
+    int N_mix,                           // input: scalar - source population size
+    int objectives = M
 )
 {
     const int glb_idx = blockIdx.x * blockDim.x + threadIdx.x;
     const int stride  = blockDim.x * gridDim.x;
-    
-    for (int idx = glb_idx; idx < N_nds; idx += stride) 
+
+    for (int idx = glb_idx; idx < N_nds; idx += stride)
     {
         const int src_idx = d_nds_gidx[idx];
-        
-        if (src_idx < N_mix) {
+
+        if (src_idx >= 0 && src_idx < N_mix) {
             // Copy M objectives with loop unrolling for coalesced writes
             #pragma unroll
-            for (int m = 0; m < M; ++m) {
+            for (int m = 0; m < (M ? M : objectives); ++m) {
                 // Gather read (non-coalesced due to indirect indexing, this cannot be avoided)
-                const float value = d_mixfv[m * N_mix + src_idx];
+                const float value = d_mixfv[static_cast<size_t>(m) * N_mix + src_idx];
                 // Coalesced write (consecutive indices within warp)
-                d_ndsfv[m * N_nds + idx] = value;
+                d_ndsfv[static_cast<size_t>(m) * N_nds + idx] = value;
             }
         }
     }
 }
 // ========================================================================================= //
-/**
- * MODULE: NDS selection data extraction.
- * PURPOSE: Extract prior/last-front indices and gather their fitness rows for downstream selection.
- */
+// Compacts prior/cutoff-front indices and gathers their objective columns in that order.
 void extract_ndsfit_mskidx(
-    float* d_mixfv,                     // input: (M, N_mix) - mixed-population objective values
-    int* d_prior_mask,                  // input: (N_mix,) - mask for prior fronts
-    int* d_last_mask,                   // input: (N_mix,) - mask for last front
-    int* d_prior_gidx,                  // output: (N_prior,) - prior-front global indices
-    int* d_last_gidx,                   // output: (N_last,) - last-front global indices
-    int* d_nds_gidx,                    // output: (N_nds,) - concatenated global indices
-    float* d_ndsfv,                     // output: (M, N_nds) - gathered objective values
-    const NumNDSData& num_ndsdata,      // input: struct - {N_nds, N_prior, N_last, N_rem}
-    int M,                              // input: scalar - objective count
-    int N,                              // input: scalar - target selected count
-    cudaStream_t exec_stream            // input: handle - CUDA execution stream
+    float* d_mixfv,                 // input: (M, N_mix) - mixed-population objective values
+    int* d_prior_mask,              // input: (N_mix,) - mask for prior fronts
+    int* d_last_mask,               // input: (N_mix,) - mask for last front
+    int* d_prior_gidx,              // output: (N_prior,) - prior-front global indices
+    int* d_last_gidx,               // output: (N_last,) - last-front global indices
+    int* d_nds_gidx,                // output: (N_nds,) - concatenated global indices
+    float* d_ndsfv,                 // output: (M, N_nds) - gathered objective values
+    const NumNDSData& num_ndsdata,  // input: object - prior-front, cutoff-front, remaining-slot, and combined candidate counts
+    int M,                          // input: scalar - objective count
+    int N,                          // input: scalar - target selection count; merged arrays have N_mix = 2 * N columns
+    cudaStream_t exec_stream        // input: scalar - CUDA stream ordering all queued work
 )
-{   
+{
     const int N_mix = 2 * N;
     // ===== Step 1: Extract indices for prior and last fronts =====
     extract_mask_idx_thrust(d_prior_mask, d_prior_gidx, N_mix, num_ndsdata.N_prior, exec_stream);
@@ -1738,29 +1979,31 @@ void extract_ndsfit_mskidx(
 
     // ===== Step 2: Combine indices into single array (async on exec_stream) =====
     CUDA_CHECK(cudaMemcpyAsync(
-        d_nds_gidx, 
-        d_prior_gidx, 
-        num_ndsdata.N_prior * INT_SIZE, 
-        cudaMemcpyDeviceToDevice, 
+        d_nds_gidx,
+        d_prior_gidx,
+        num_ndsdata.N_prior * INT_SIZE,
+        cudaMemcpyDeviceToDevice,
         exec_stream
     ));
     CUDA_CHECK(cudaMemcpyAsync(
-        d_nds_gidx + num_ndsdata.N_prior, 
-        d_last_gidx, 
-        num_ndsdata.N_last * INT_SIZE, 
-        cudaMemcpyDeviceToDevice, 
+        d_nds_gidx + num_ndsdata.N_prior,
+        d_last_gidx,
+        num_ndsdata.N_last * INT_SIZE,
+        cudaMemcpyDeviceToDevice,
         exec_stream
     ));
-    
+
     // ===== Step 3: Configure and launch fitness extraction kernel =====
-    constexpr int BLK_SIZE = 256; 
+    constexpr int BLK_SIZE = 256;
     const int GRID_SIZE = (num_ndsdata.N_nds + BLK_SIZE - 1) / BLK_SIZE;
-    
-    // Template dispatch via switch-case (M ∈ [1, 8])
+
+    // Specialize the common objective counts and use a runtime loop otherwise.
+    // Launches gathering of selected fitness columns for one objective-count specialization.
+    // M_VAL: input: scalar - compile-time objective count passed to the kernel template
     #define LAUNCH_NDSFIT_EXTRACTION_KERNEL(M_VAL) \
         ndsfit_extraction_kernel<M_VAL><<<GRID_SIZE, BLK_SIZE, 0, exec_stream>>>( \
             d_mixfv, d_nds_gidx, d_ndsfv, num_ndsdata.N_nds, N_mix)
-    
+
     switch (M) {
         case 1: LAUNCH_NDSFIT_EXTRACTION_KERNEL(1); break;
         case 2: LAUNCH_NDSFIT_EXTRACTION_KERNEL(2); break;
@@ -1771,11 +2014,12 @@ void extract_ndsfit_mskidx(
         case 7: LAUNCH_NDSFIT_EXTRACTION_KERNEL(7); break;
         case 8: LAUNCH_NDSFIT_EXTRACTION_KERNEL(8); break;
         default:
-            std::cout << "ERROR (extract_ndsfit_mskidx): Unsupported objective count M = " << M
-                      << " (max supported: 8)" << std::endl;
-            return;
+            if (M < 1) throw std::invalid_argument("objective count must be positive");
+            ndsfit_extraction_kernel<0><<<GRID_SIZE, BLK_SIZE, 0, exec_stream>>>(
+                d_mixfv, d_nds_gidx, d_ndsfv, num_ndsdata.N_nds, N_mix, M);
+            break;
     }
     #undef LAUNCH_NDSFIT_EXTRACTION_KERNEL
-    
+
     CUDA_CHECK(cudaGetLastError());
 }

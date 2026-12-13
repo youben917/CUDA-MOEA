@@ -19,9 +19,9 @@ class DTLZProblem:
                 "constraint_activation_ratio": self.constraint_activation_ratio}
 
 
-def _problem_class(name: str):
+def _problem_class(name: str, default_dimension: int = 12):
     class BuiltinProblem(DTLZProblem):
-        def __init__(self, dimension: int = 12, objectives: int = 3,
+        def __init__(self, dimension: int = default_dimension, objectives: int = 3,
                      constraint_activation_ratio: float = 0.0) -> None:
             super().__init__(dimension, objectives,
                              constraint_activation_ratio, name)
@@ -44,7 +44,7 @@ C2DTLZ2 = _problem_class("C2DTLZ2")
 C2ConvexDTLZ2 = _problem_class("C2ConvexDTLZ2")
 C3DTLZ1 = _problem_class("C3DTLZ1")
 C3DTLZ4 = _problem_class("C3DTLZ4")
-CSDP = _problem_class("CSDP")
+CSDP = _problem_class("CSDP", default_dimension=7)
 
 __all__ = ["PythonProblem", "DTLZProblem", "DTLZ1", "DTLZ2", "DTLZ3",
            "DTLZ4", "DTLZ5", "DTLZ6", "DTLZ7", "ConvexDTLZ2",

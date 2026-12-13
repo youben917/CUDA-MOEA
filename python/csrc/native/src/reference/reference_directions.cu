@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <math_constants.h>
 #include <stdexcept>
 #include <utility>
 
@@ -10,8 +11,71 @@
 #include "cuda_moea/reference/rvea_reference_generator.cuh"
 #include "cuda_moea/selection/rvea/kernels/angle_penalized_distance.cuh"
 #include "cuda_moea/core/cuda/cuda_utils.cuh"
+#include "cuda_moea/core/cuda/cuda_reference_index.cuh"
 
 namespace cuda_moea {
+
+detail::ReferenceCells::~ReferenceCells()
+{
+    if (cells_) cudaFreeAsync(cells_, stream_);
+}
+
+void detail::ReferenceCells::create(
+    const float* refs, int count, int objectives, CudaContext& cuda)
+{
+    if (cells_) CUDA_CHECK(cudaFreeAsync(cells_, stream_));
+    stream_ = cuda.execution_stream();
+    cells_ = nullptr;
+    cells_ = reference_index::create(
+        refs, count, objectives, cuda.execution_pool(), stream_);
+}
+
+void detail::ReferenceCells::rebuild(
+    const float* refs, int count, int objectives, cudaStream_t stream)
+{
+    if (cells_) reference_index::rebuild(cells_, refs, count, objectives, stream);
+}
+
+namespace {
+
+// For large reference sets, keep one warp per query and stream the candidates
+// instead of storing count * ceil(count / 256) partial maxima. Each dot product
+// retains the same FP32 FMA order and self-exclusion as the tiled kernel.
+__global__ void streaming_gamma(
+    const float* refs, float* gamma, int m, int count)
+{
+    const int query = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
+    if (query >= count) return;
+    const int lane = threadIdx.x % 32;
+    float best = -CUDART_INF_F;
+    for (int j = lane; j < count; j += 32) {
+        if (j == query) continue;
+        float dot = 0;
+        for (int k = 0; k < m; ++k) {
+            const auto* row = refs + static_cast<std::size_t>(k) * count;
+            dot = fmaf(row[query], row[j], dot);
+        }
+        best = fmaxf(best, dot);
+    }
+    for (int step = 16; step; step /= 2)
+        best = fmaxf(best, __shfl_down_sync(0xffffffffu, best, step));
+    if (lane == 0) gamma[query] = acosf(fminf(1.f, fmaxf(0.f, best)));
+}
+
+void update_gamma(const float* directions, float* tiles, float* gamma,
+                  int objectives, int count, cudaStream_t stream)
+{
+    if (tiles) {
+        rvea::compute_gamma(directions, tiles, gamma, objectives, count, stream);
+    } else {
+        streaming_gamma<<<(count + 7) / 8, 256, 0, stream>>>(
+            directions, gamma, objectives, count);
+        CUDA_CHECK(cudaGetLastError());
+    }
+}
+
+} // namespace
+
 
 DasDennisDirections::DasDennisDirections(DasDennisConfig config)
     : config_(config)
@@ -27,6 +91,18 @@ void DasDennisDirections::initialize(
     int objective_count,
     CudaContext& cuda)
 {
+    simplex_h_ = 0;
+    if (!config_.partitions && objective_count == 3 && requested_count >= 16384) {
+        const auto [h, count] = single_simplex_layer(requested_count, objective_count);
+        simplex_h_ = h;
+        count_ = count;
+        objective_count_ = objective_count;
+        directions_.allocate(static_cast<std::size_t>(count) * objective_count,
+                             cuda.execution_pool(), cuda.execution_stream());
+        generate_simplex_directions(directions_.data(), h, count, objective_count,
+                                    cuda.execution_stream());
+        return;
+    }
     auto generated = config_.partitions > 0
         ? initialize_refpts_by_partitions(
               config_.partitions,
@@ -46,6 +122,7 @@ void DasDennisDirections::initialize(
         normalized.size() * sizeof(float),
         cudaMemcpyHostToDevice,
         cuda.execution_stream()));
+    cells_.create(directions_.data(), count_, objective_count_, cuda);
 }
 
 ReferenceDirectionView DasDennisDirections::view() noexcept {
@@ -54,7 +131,9 @@ ReferenceDirectionView DasDennisDirections::view() noexcept {
         directions_.data(),
         nullptr,
         objective_count_,
-        count_
+        count_,
+        simplex_h_ ? nullptr : cells_.data(),
+        simplex_h_
     };
 }
 
@@ -75,6 +154,14 @@ void AdaptiveRVEADirections::initialize(
     auto [raw, normalized, count] =
         rvea::initialize_refpts(requested_count, objective_count);
     (void)raw;
+    simplex_h_ = 0;
+    adapted_ = false;
+    // Keep the provider's original FP32 directions and gamma values.
+    // A complete outer layer uses the same row order as the CUDA lattice.
+    if (objective_count == 3 && requested_count >= rvea::grid_3d_min_capacity) {
+        const auto layer = single_simplex_layer(requested_count, objective_count);
+        if (layer.second == count) simplex_h_ = layer.first;
+    }
     objective_count_ = objective_count;
     count_ = count;
     directions_.allocate(
@@ -95,7 +182,7 @@ void AdaptiveRVEADirections::initialize(
         cuda.execution_stream());
     const int gamma_tiles = (count_ + 255) / 256;
     gamma_block_max_.allocate(
-        static_cast<std::size_t>(gamma_tiles) * count_,
+        count_ <= 32768 ? static_cast<std::size_t>(gamma_tiles) * count_ : 0,
         cuda.execution_pool(),
         cuda.execution_stream());
     gamma_.allocate(
@@ -114,9 +201,14 @@ void AdaptiveRVEADirections::initialize(
         bytes,
         cudaMemcpyHostToDevice,
         cuda.execution_stream()));
-    rvea::compute_gamma(
+    update_gamma(
         directions_.data(), gamma_block_max_.data(), gamma_.data(),
         objective_count_, count_, cuda.execution_stream());
+    if (simplex_h_) {
+        inverse_scale_.allocate(1, cuda.execution_pool(), cuda.execution_stream());
+    } else {
+        cells_.create(directions_.data(), count_, objective_count_, cuda);
+    }
 }
 
 ReferenceDirectionView AdaptiveRVEADirections::view() noexcept {
@@ -125,7 +217,10 @@ ReferenceDirectionView AdaptiveRVEADirections::view() noexcept {
         initial_directions_.data(),
         gamma_.data(),
         objective_count_,
-        count_
+        count_,
+        simplex_h_ ? nullptr : cells_.data(),
+        simplex_h_,
+        adapted_ ? inverse_scale_.data() : nullptr
     };
 }
 
@@ -156,7 +251,13 @@ void AdaptiveRVEADirections::update(
         active_count,
         population.size,
         stream);
-    rvea::compute_gamma(
+    if (simplex_h_) {
+        rvea::prepare_adapted_grid(zmin_.data(), zmax_.data(), inverse_scale_.data(), stream);
+        adapted_ = true;
+    } else {
+        cells_.rebuild(directions_.data(), count_, objective_count_, stream);
+    }
+    update_gamma(
         directions_.data(), gamma_block_max_.data(), gamma_.data(),
         objective_count_, count_, stream);
 }
@@ -171,8 +272,10 @@ void AdaptiveRVEADirections::reset(cudaStream_t stream)
             cudaMemcpyDeviceToDevice,
             stream));
     }
+    adapted_ = false;
+    if (!simplex_h_) cells_.rebuild(directions_.data(), count_, objective_count_, stream);
     if (!gamma_.empty()) {
-        rvea::compute_gamma(
+        update_gamma(
             directions_.data(), gamma_block_max_.data(), gamma_.data(),
             objective_count_, count_, stream);
     }

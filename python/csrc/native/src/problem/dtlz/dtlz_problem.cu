@@ -96,6 +96,8 @@ void DTLZProblem::initialize(CudaContext& cuda)
 {
     if (impl_->initialized) return;
 
+    validate_mop_dimensions(static_cast<MOPType>(impl_->config.type),
+                            impl_->config.dimension, impl_->config.objective_count);
     impl_->cuda = &cuda;
     impl_->aux.mop_type = static_cast<MOPType>(impl_->config.type);
     impl_->aux.N = 0;
@@ -122,7 +124,8 @@ void DTLZProblem::evaluate(
             population.objective_count,
             population.size,
             context.cuda.evaluation_pool(),
-            context.cuda.evaluation_stream());
+            context.cuda.evaluation_stream(),
+            false);
         impl_->evaluator = std::make_unique<MOEAStdTestEvaluator>(
             impl_->aux,
             population.objective_count,

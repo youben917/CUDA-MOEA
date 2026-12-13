@@ -1,18 +1,19 @@
 #include <math_constants.h>
+#include <algorithm>
+#include <stdexcept>
 
 #include "cuda_moea/core/cuda/cuda_globals.cuh"
+#include "cuda_moea/selection/nsga3/kernels/ideal_point.cuh"
 #include "cuda_moea/core/cuda/cuda_warpreduce.cuh"
 #include "cuda_moea/core/cuda/cuda_atomops.cuh"
 
 ///////////////////////////////////////////////////////////////////////////////////////////////
 // Initialization kernel for ideal points array.
 // Must be called BEFORE idpts_generation_kernel to avoid cross-block race conditions.
-// Parameters:
-//   idpts: Output array (size M) to be initialized to CUDART_INF_F.
-//   M: Number of elements (number of objectives).
+// Initializes per-objective ideal-point accumulators to positive infinity.
 __global__ void init_idpts_kernel(
-    float* idpts,                // output: (M,) - will be set to INF
-    const int M                  // input: scalar - number of objectives
+    float* idpts,  // output: (M,) - will be set to INF
+    const int M    // input: scalar - number of objectives
 )
 {
     int tid = blockIdx.x * blockDim.x + threadIdx.x;
@@ -25,25 +26,22 @@ __global__ void init_idpts_kernel(
 ///////////////////////////////////////////////////////////////////////////////////////////////
 // Computes the minimum value for each row of the M x N matrix d_fv,
 // storing results in idpts[tarobj_m] for each row (tarobj_m = 0 to M-1).
-// Uses vectorized loading (float4 or float2) and block-level reduction with atomic updates.
-// Template parameter VecLen controls vector width: 4 for float4, 2 for float2.
+// Uses aligned loads and block-level reduction with atomic updates.
 // IMPORTANT: idpts array MUST be pre-initialized to CUDART_INF_F before calling this kernel.
-// Parameters:
-//   d_fv: Input matrix (M x N, row-major).
-//   idpts: Output array (size M) for row minimums (must be pre-initialized to INF).
-//   N: Number of columns (must be multiple of VecLen).
-template<const int WPB, const int VecLen>
-__global__ void idpts_generation_kernel( 
-    const float* __restrict__ d_fv,   // input: (M, N) - d_fv
-    float* idpts,                     // output: (M,) - MUST be pre-initialized to INF
-    const int N                       // input: scalar - population size (N % VecLen == 0)
-)                      
+// Atomically reduces objective minima into initialized ideal-point accumulators.
+template<
+    const int WPB,   // input: scalar - warps per CUDA block
+    const int VecLen // input: scalar - fitness values loaded per operation (1, 2, or 4)
+>
+__global__ void idpts_generation_kernel(
+    const float* __restrict__ d_fv,  // input: (M, N) - device objective-major fitness matrix
+    float* idpts,                    // update: (M,) - device objective minimum accumulators; initialize to +INF before reduction
+    const int N,                     // input: scalar - population size (N % VecLen == 0)
+    const int M                      // input: scalar - number of objectives
+)
 {
-    // Select vector type based on VecLen template parameter
-    using VecT    = typename std::conditional<VecLen == 4, float4, float2>::type;
-    using ScalarT = float;
-    
-    const int tarobj_m  = blockIdx.y;
+    const size_t tarobj_m = size_t(blockIdx.z) * gridDim.y + blockIdx.y;
+    if (tarobj_m >= size_t(M)) return;
     const int tidx      = threadIdx.x;
     const int col_idx   = blockIdx.x * blockDim.x + tidx;
     const int col_start = col_idx * VecLen;
@@ -54,23 +52,25 @@ __global__ void idpts_generation_kernel(
     // The idpts array must be initialized externally via init_idpts_kernel.
 
     // Initialize shared memory for warp-level partial minimums
-    __shared__ ScalarT smem[WPB];
+    __shared__ float smem[WPB];
     if (tidx < WPB) smem[tidx] = CUDART_INF_F;
     __syncthreads();
 
     // Each thread loads VecLen elements via vectorized access using get_vec helper
-    ScalarT min_row = CUDART_INF_F;
+    float min_row = CUDART_INF_F;
     if (col_start < N) {
-        VecT vec = get_vec<VecT, ScalarT>(&d_fv[tarobj_m * N + col_start]);
-        
-        // Compute minimum within vector (branch-free via constexpr)
+        const float* values = d_fv + tarobj_m * N + col_start;
         if constexpr (VecLen == 4) {
+            const float4 vec = get_vec<float4, float>(values);
             min_row = fminf(fminf(vec.x, vec.y), fminf(vec.z, vec.w));
-        } else {
+        } else if constexpr (VecLen == 2) {
+            const float2 vec = get_vec<float2, float>(values);
             min_row = fminf(vec.x, vec.y);
+        } else {
+            min_row = fminf(min_row, *values);
         }
     }
-    
+
     // Warp-level reduction
     warp_reduce_min_f32<WS>(min_row);
     if (lane_idx == 0) smem[warp_idx] = min_row;
@@ -87,62 +87,60 @@ __global__ void idpts_generation_kernel(
 // ============================================================================================= //
 // Computes ideal points (row-wise minimums) for the fitness value matrix.
 // This function handles proper initialization and automatically selects optimal
-// vectorization width based on N's alignment (float4 if N%4==0, else float2).
-// Parameters:
-//   d_fv: Input matrix (M x N) - fitness values in row-major order.
-//   d_idpts: Output array (M) - will contain minimum value of each row.
-//   M: Number of objectives (rows).
-//   N: Population size (columns), must be multiple of 2.
-//   exec_stream: CUDA stream for execution.
+// vectorization width based on row alignment, with scalar loads for odd rows.
+// Initializes and reduces per-objective minima for the supplied population.
 void get_idpts(
-    const float* d_fv,           // input: (M, N) - fitness values
-    float* d_idpts,              // output: (M,) - ideal points
-    const int M,                 // input: scalar - number of objectives
-    const int N,                 // input: scalar - population size (N % 2 == 0)                   
-    cudaStream_t exec_stream     // input: scalar - CUDA execution stream
+    const float* d_fv,        // input: (M, N) - fitness values
+    float* d_idpts,           // output: (M,) - ideal points
+    const int M,              // input: scalar - number of objectives
+    const int N,              // input: scalar - population column count
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
 )
-{  
+{
+    if (M <= 0 || N <= 0) throw std::invalid_argument("ideal points require positive objective and population counts");
+
     // Step 1: Initialize output array to INF
     // This kernel completes before the main kernel due to same-stream serialization
-    init_idpts_kernel<<<1, 32, 0, exec_stream>>>(d_idpts, M);
+    init_idpts_kernel<<<(M - 1) / WS + 1, WS, 0, exec_stream>>>(d_idpts, M);
     CUDA_CHECK(cudaGetLastError());
 
     // Step 2: Main reduction kernel with adaptive vectorization
     constexpr int WPB = 8;
     constexpr int BLK_SIZE = WPB * WS;
-    
-    // Select vectorization width based on N's alignment
+
+    // Objectives span the y and z grid axes when a single axis is too short.
+    constexpr int max_grid_y = 65535;
+    const int rows_y = std::min(M, max_grid_y);
+    const int rows_z = (M - 1) / rows_y + 1;
+
     if ((N & 3) == 0) {
         // N is multiple of 4: use float4 for maximum throughput
         const int N4 = N >> 2;
-        int GRID_SIZE = (N4 + BLK_SIZE - 1) / BLK_SIZE;
-        dim3 grid_dim(GRID_SIZE, M);
-        idpts_generation_kernel<WPB, 4><<<grid_dim, BLK_SIZE, 0, exec_stream>>>(d_fv, d_idpts, N);
-    } else {
+        const dim3 grid_dim((N4 - 1) / BLK_SIZE + 1, rows_y, rows_z);
+        idpts_generation_kernel<WPB, 4><<<grid_dim, BLK_SIZE, 0, exec_stream>>>(d_fv, d_idpts, N, M);
+    } else if ((N & 1) == 0) {
         // N is multiple of 2: use float2 as fallback
         const int N2 = N >> 1;
-        int GRID_SIZE = (N2 + BLK_SIZE - 1) / BLK_SIZE;
-        dim3 grid_dim(GRID_SIZE, M);
-        idpts_generation_kernel<WPB, 2><<<grid_dim, BLK_SIZE, 0, exec_stream>>>(d_fv, d_idpts, N);
+        const dim3 grid_dim((N2 - 1) / BLK_SIZE + 1, rows_y, rows_z);
+        idpts_generation_kernel<WPB, 2><<<grid_dim, BLK_SIZE, 0, exec_stream>>>(d_fv, d_idpts, N, M);
+    } else {
+        const dim3 grid_dim((N - 1) / BLK_SIZE + 1, rows_y, rows_z);
+        idpts_generation_kernel<WPB, 1><<<grid_dim, BLK_SIZE, 0, exec_stream>>>(d_fv, d_idpts, N, M);
     }
     CUDA_CHECK(cudaGetLastError());
 }
 
 // ============================================================================================= //
 // Updates ideal points by taking element-wise minimum of previous and new values.
-// Parameters:
-//   d_idpts_last: Previous ideal points (M,) - also updated in-place at the end.
-//   d_idpts_off: New candidate ideal points from offspring (M,).
-//   d_idpts: Output array (M,) for updated ideal points.
-//   M: Number of objectives.
+// Writes componentwise minima of previous and offspring ideal points without changing either input.
 __global__ void idealpoints_update_kernel(
-    const float* d_idpts_last,           // input: (M,) - ideal points of last iteration
-    const float* d_idpts_off,            // input: (M,) - ideal points of offspring 
-    float* d_idpts,                      // output: (M,) - ideal points of current iteration
-    const int M                          // input: scalar - number of objectives
-)  
+    const float* d_idpts_last,  // input: (M,) - device previous ideal points
+    const float* d_idpts_off,   // input: (M,) - ideal points of offspring
+    float* d_idpts,             // output: (M,) - ideal points of current iteration
+    const int M                 // input: scalar - number of objectives
+)
 {
-    int tid = threadIdx.x;
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
     if (tid < M) {
         d_idpts[tid] = fminf(d_idpts_last[tid], d_idpts_off[tid]);
     }
@@ -151,15 +149,17 @@ __global__ void idealpoints_update_kernel(
 // ============================================================================================= //
 // Host wrapper for updating ideal points.
 // Computes element-wise minimum and also updates d_idpts_last for next iteration.
+// Merges offspring ideal points and copies the result back to the previous-generation state.
 void update_idpts(
-    float* d_idpts_last,         // update: (M,) - ideal points of last iteration
-    const float* d_idpts_off,    // input: (M,) - ideal points of offspring 
-    float* d_idpts,              // output: (M,) - ideal points of current iteration
-    const int M,                 // input: scalar - number of objectives
-    cudaStream_t exec_stream     // input: scalar - CUDA execution stream
+    float* d_idpts_last,       // update: (M,) - device previous ideal points, replaced by componentwise minima with offspring
+    const float* d_idpts_off,  // input: (M,) - ideal points of offspring
+    float* d_idpts,            // output: (M,) - ideal points of current iteration
+    const int M,               // input: scalar - number of objectives
+    cudaStream_t exec_stream   // input: scalar - CUDA stream ordering all queued work
 )
-{   // Note that M <= 8
-    idealpoints_update_kernel<<<1, 32, 0, exec_stream>>>(d_idpts_last, d_idpts_off, d_idpts, M);
+{
+    if (M <= 0) throw std::invalid_argument("objective count must be positive");
+    idealpoints_update_kernel<<<(M - 1) / WS + 1, WS, 0, exec_stream>>>(d_idpts_last, d_idpts_off, d_idpts, M);
     CUDA_CHECK(cudaGetLastError());
     CUDA_CHECK(cudaMemcpyAsync(d_idpts_last, d_idpts, M * FLOAT_SIZE, cudaMemcpyDeviceToDevice, exec_stream));
 }

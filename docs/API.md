@@ -24,21 +24,9 @@ CLI, cache controls, precompiled libraries and evaluation benchmark API.
 
 ## 2. Installation and import
 
-Install the latest release from PyPI:
-
-```bash
-python -m pip install cuda-moea
-```
-
-PyPI serves the source archive; pip compiles the extension with the local
-toolchain, which requires Python 3.9+, CUDA-enabled PyTorch 2.1+, CMake 3.24+,
-the CUDA Toolkit, OpenMP, and a compatible host compiler. Pre-built wheels
-for Linux x86_64, CPython 3.11, and PyTorch built for CUDA 12.8 (compute
-capabilities 80, 86, 89, 90, 100, and 120) are attached to
-[GitHub Releases](https://github.com/youben917/CUDA-MOEA/releases) for
-environments that match that stack exactly.
-
-To install from a repository checkout instead, run from the repository root:
+Build 1.0.0 from the repository root in an environment with CUDA-enabled
+PyTorch. See [requirements](../README.md#requirements) for the toolchain
+and [installation](../README.md#installation) for GPU architecture settings.
 
 ```bash
 CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
@@ -50,7 +38,7 @@ Replace both architecture values for the target GPU. Then import the package:
 ```python
 import cuda_moea as cm
 
-print(cm.__version__)  # 0.2.0
+print(cm.__version__)  # 1.0.0
 ```
 
 ## 3. Minimal example
@@ -77,6 +65,53 @@ By default, NSGA-III combines tournament mating, SBX, polynomial mutation,
 Das–Dennis directions, and NSGA-III environmental selection. RVEA combines
 random mating, SBX, polynomial mutation, adaptive RVEA directions, and RVEA
 environmental selection.
+
+### 3.1 Standalone DTLZ runs
+
+`cm.run_dtlz(algorithm, problem="DTLZ2", *, output_dir, ...)` launches a
+packaged CUDA program and waits for it to finish. The remaining defaults
+are shown below. Choose `"NSGA3"` or `"RVEA"` and `"DTLZ1"` through `"DTLZ7"`.
+Use a new directory for every invocation.
+
+```python
+result = cm.run_dtlz(
+    "RVEA", "DTLZ2", output_dir="output/rvea-dtlz2",
+    population_size=16384, dimension=500, objectives=3,
+    max_generations=4001, seed=2887, low_memory=False,
+    print_progress=True,
+)
+print(result.capacity, result.reference_count, result.active_count)
+print(result.objectives.shape, result.mean_ms)
+saved = cm.DTLZResult.from_directory(result.directory)
+```
+
+The subprocess inherits `CUDA_VISIBLE_DEVICES` and uses the first visible
+GPU. It runs its own CUDA context, so memory held by the parent is still in
+use. Set the visible device before launching Python. Use an even population
+capacity at least as large as the objective count and `dimension >= objectives`.
+The native runner validates index ranges and device capacity. Set
+`low_memory=True` to request single-matrix replay explicitly. It requires a
+supported large-population path, a compatible packed random-number layout
+and more than 32 variables. The default enables it automatically when needed
+and supported.
+
+`DTLZResult.directory` is a `Path`. `capacity` is the requested population
+size and `reference_count` is the number of directions. Only the
+`active_count` surviving rows are stored. `objectives` has shape
+`(active_count, objectives)` and `constraints` has shape `(active_count,)`.
+Both are file-backed CPU FP32 views. Keep `fitness.f32` intact while using
+them. The run saves no decision matrix. `generation_ms` is a tuple of CUDA
+event intervals and `mean_ms` is its arithmetic mean. The loader also
+accepts a directory written by the standalone programs with `--output`.
+
+The [population study](../tests/benchmark/scaling/README.md) uses these
+runners. Standalone RVEA uses exact capacity, `alpha=5`, adaptation fraction
+`0.01` and unnormalized angles in APD. The composable `cm.RVEA` defaults to
+`alpha=2`, adaptation fraction `0.1` and gamma-normalized angles. Choose the
+composable API for custom callbacks, CUDA tensor views and decision vectors.
+It keeps additional matrices and checks signed 32-bit indexing limits for
+the decision and merged objective arrays. Its maximum population depends on
+the problem, device and operators.
 
 ## 4. Algorithm construction
 
@@ -244,7 +279,11 @@ for one object must remain on that object's CUDA device.
 
 ## 8. Built-in problems
 
-Every built-in problem uses this constructor form:
+The built-in problems share the following constructor. CSDP requires and
+defaults to seven variables and three objectives. For DTLZ, the decision
+dimension must be at least the objective count. `C1DTLZ3` and `C2DTLZ2`
+define radii for 2, 3, 5, 8, 10 and 15 objectives. `C2ConvexDTLZ2` supports
+the same list except 2. Unsupported shapes are rejected at initialization.
 
 ```python
 ProblemClass(
@@ -351,7 +390,8 @@ cm.NSGA3EnvironmentSelector(
 )
 ```
 
-`sparse_ratio` controls the sparse non-dominated-sort path. The `cv_*` values
+`sparse_ratio` is retained for compatibility and must be positive. The
+implicit sorter does not allocate dominance pairs. The `cv_*` values
 configure constraint-violation quantization, and `feasibility_epsilon` is the
 feasibility tolerance.
 
@@ -640,8 +680,9 @@ produce small numeric differences.
 | --- | --- |
 | Algorithms | `Algorithm`, `NSGA3`, `RVEA`, `AlgorithmBuilder` |
 | Results | `Population`, `Result` |
+| Standalone DTLZ | `run_dtlz`, `DTLZResult` |
 | CUDA | `CudaConfig` |
-| Problems | `PythonProblem`, `DTLZProblem`, `DTLZ1`–`DTLZ7`, `ConvexDTLZ2`, `C1DTLZ1`, `C1DTLZ3`, `C2DTLZ2`, `C2ConvexDTLZ2`, `C3DTLZ1`, `C3DTLZ4`, `CSDP` |
+| Problems | `NativeProblem`, `PythonProblem`, `DTLZProblem`, `DTLZ1`–`DTLZ7`, `ConvexDTLZ2`, `C1DTLZ1`, `C1DTLZ3`, `C2DTLZ2`, `C2ConvexDTLZ2`, `C3DTLZ1`, `C3DTLZ4`, `CSDP` |
 | Mating | `RandomMating`, `TournamentMating`, `PythonMating` |
 | Crossover | `SBX`, `PythonCrossover` |
 | Mutation | `PolynomialMutation`, `NoMutation`, `PythonMutation` |

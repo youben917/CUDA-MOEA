@@ -1,4 +1,5 @@
 #include "cuda_moea/selection/rvea/kernels/front_zero.cuh"
+#include "cuda_moea/core/cuda/cuda_runtime_dominance.cuh"
 
 #include <math_constants.h>
 #include <algorithm>
@@ -12,25 +13,34 @@
 
 namespace {
 
-template<int M>
+// Pads even objective counts to an odd shared-memory stride.
+// return: scalar - odd objective tile stride
+template<
+    int M // input: scalar - compile-time objective count
+>
 constexpr int padded_M() {
     return (M % 2 == 0) ? (M + 1) : M;
 }
 
-template<int M = 3, int WPB = 6>
+// Builds packed constraint-dominance rows for active population columns only.
+template<
+    int M = 3,  // input: scalar - compile-time objective count
+    int WPB = 6 // input: scalar - warps per CUDA block
+>
 __global__ void constraint_dominatee_bitmask_kernel_active(
-    const float* __restrict__ d_cv,              // input:  (N,)                     - constraint values
-    const float* __restrict__ d_fv,              // input:  (M, N_stride)            - fitness values
-    uint32_t*    __restrict__ d_dominatee_mask,  // output: (N_active, N_tiles)      - dominatee bitmask
-    int          N_active,                       // input:  scalar                    - number of active individuals
-    int          N_stride                        // input:  scalar                    - row stride for d_fv
+    const float* __restrict__ d_cv,           // input: (N,) - constraint values
+    const float* __restrict__ d_fv,           // input: (M, N_stride) - fitness values
+    uint32_t* __restrict__ d_dominatee_mask,  // output: (N_active, N_tiles) - dominatee bitmask
+    int N_active,                             // input: scalar - number of active individuals
+    int N_stride,
+    int* presence
 )
 {
     constexpr uint32_t FMASK = 0xFFFFFFFFu;
     constexpr int M_PAD = padded_M<M>();
 
     const int N_tiles = (N_active + WS - 1) / WS;
-    const int TOT_TILES = N_tiles * N_tiles;
+    const ll TOT_TILES = ll(N_tiles) * N_tiles;
 
     const int tidx = threadIdx.x;
     const int warp_idx = tidx / WS;
@@ -38,12 +48,11 @@ __global__ void constraint_dominatee_bitmask_kernel_active(
 
     __shared__ float    s_tiles_p[WPB][WS][M_PAD];
     __shared__ float    s_tiles_q[WPB][WS][M_PAD];
-    __shared__ uint32_t s_bitmask[WPB][WS];
 
     const int tile_base = blockIdx.x * WPB + warp_idx;
     const int stride = gridDim.x * WPB;
 
-    for (int tile_idx = tile_base; tile_idx < TOT_TILES; tile_idx += stride) {
+    for (ll tile_idx = tile_base; tile_idx < TOT_TILES; tile_idx += stride) {
         const int tile_row = tile_idx / N_tiles;
         const int tile_col = tile_idx % N_tiles;
         const int tile_p_base = tile_row * WS;
@@ -65,6 +74,7 @@ __global__ void constraint_dominatee_bitmask_kernel_active(
         __syncwarp();
 
         const bool q_feas = (cv_q == FEASIBLE_CV);
+        uint32_t target_mask = 0;
 
         #pragma unroll
         for (int bmsk_idx = 0; bmsk_idx < WS; ++bmsk_idx) {
@@ -97,26 +107,76 @@ __global__ void constraint_dominatee_bitmask_kernel_active(
             const bool lane_dom = lane_valid && (fs_dom || cv_dom || fv_dom);
 
             const uint32_t q_dom_p = __ballot_sync(FMASK, lane_dom);
-            if (lane_idx == 0) {
-                s_bitmask[warp_idx][bmsk_idx] = q_dom_p;
-            }
+            if (lane_idx == bmsk_idx) target_mask = q_dom_p;
         }
 
         const int glb_row = tile_p_base + lane_idx;
         if (glb_row < N_active) {
-            d_dominatee_mask[glb_row * N_tiles + tile_col] = s_bitmask[warp_idx][lane_idx];
+            if (d_dominatee_mask) d_dominatee_mask[size_t(glb_row) * N_tiles + tile_col] = target_mask;
+            else if (target_mask) atomicExch(presence + glb_row, 1);
         }
+        __syncwarp();
     }
 }
 
+// Each lane computes the incoming mask for one active target and one source tile.
+__global__ void runtime_frontzero_kernel(
+    const float* cv, const float* fitness, uint32_t* masks, int* presence,
+    int active, int stride, int objectives, int tiles
+) {
+    const int target = blockIdx.x * blockDim.x + threadIdx.x;
+    if (target >= active) return;
+    for (int tile = blockIdx.y; tile < tiles; tile += gridDim.y) {
+        const uint32_t word = runtime_dominators(cv, fitness, active, stride, objectives, target, tile * WS);
+        if (masks) masks[static_cast<size_t>(target) * tiles + tile] = word;
+        else if (word) atomicExch(presence + target, 1);
+    }
+}
+
+// One warp per target, with early exit on the first incoming edge.
+// This avoids squaring the tile count when only presence is requested.
+// N_active may be much smaller than the physical objective stride.
+__global__ void frontzero_presence_kernel(
+    const float* cv, const float* fv, int* presence, int active, int stride, int objectives) {
+    const int target = (blockIdx.x * blockDim.x + threadIdx.x) / WS;
+    if (target >= active) return;
+    const int lane = threadIdx.x % WS;
+    const float target_cv = cv[target];
+    bool found = false;
+    for (int base = 0; base < active; base += WS) {
+        const int source = base + lane;
+        bool dominates = false;
+        if (source < active && source != target) {
+            const float source_cv = cv[source];
+            if (target_cv != FEASIBLE_CV) {
+                dominates = source_cv == FEASIBLE_CV || source_cv < target_cv;
+            } else if (source_cv == FEASIBLE_CV) {
+                bool weak = true, strict = false;
+                for (int k = 0; k < objectives; ++k) {
+                    const size_t row = size_t(k) * stride;
+                    const float a = fv[row + source], b = fv[row + target];
+                    weak &= a <= b;
+                    strict |= a < b;
+                }
+                dominates = weak && strict;
+            }
+        }
+        found = __any_sync(0xffffffffu, dominates);
+        if (found) break;
+    }
+    if (lane == 0) presence[target] = found;
+}
+
+// Dispatches active-column constraint-dominance comparisons.
 void compute_dominatee_bitmask_active(
-    const float* d_cv,                // input:  (N,)                - constraint values
-    const float* d_fv,                // input:  (M, N_stride)       - fitness values
-    uint32_t*    d_dominatee_mask,    // output: (N_active, N_tiles) - dominatee bitmask
-    int          N_active,            // input:  scalar              - number of active individuals
-    int          N_stride,            // input:  scalar              - row stride for d_fv
-    int          M,                   // input:  scalar              - number of objectives
-    cudaStream_t exec_stream          // input:  cudastream_t        - CUDA stream
+    const float* d_cv,           // input: (N,) - constraint values
+    const float* d_fv,           // input: (M, N_stride) - fitness values
+    uint32_t* d_dominatee_mask,  // output: (N_active, N_tiles) - dominatee bitmask
+    int N_active,                // input: scalar - number of active individuals
+    int N_stride,                // input: scalar - row stride for d_fv
+    int M,                       // input: scalar - number of objectives
+    cudaStream_t exec_stream,
+    int* presence
 )
 {
     if (N_active <= 0) return;
@@ -124,14 +184,18 @@ void compute_dominatee_bitmask_active(
     constexpr int WPB = 6;
     const int BLK_SIZE = WPB * WS;
     const int N_tiles = (N_active + WS - 1) / WS;
-    const int TOT_TILES = N_tiles * N_tiles;
-    const int GRID_SIZE = (TOT_TILES + WPB - 1) / WPB;
-    int APPLIED_GRID_SIZE = std::min(GRID_SIZE, SM_COUNT * BLK_SIZE);
+    const ll TOT_TILES = ll(N_tiles) * N_tiles;
+    const ll GRID_SIZE = (TOT_TILES + WPB - 1) / WPB;
+    int APPLIED_GRID_SIZE = std::min<ll>(GRID_SIZE, SM_COUNT * BLK_SIZE);
     APPLIED_GRID_SIZE = std::max(1, APPLIED_GRID_SIZE);
+
+    // Launches the objective-specialized kernel using the enclosing launch configuration.
+
+    // M_VAL: input: scalar - compile-time objective count passed to the kernel template
 
     #define LAUNCH_CONSTRAINT_DOMINATEE_BITMASK_KERNEL(M_VAL) \
         constraint_dominatee_bitmask_kernel_active<M_VAL, WPB> \
-            <<<APPLIED_GRID_SIZE, BLK_SIZE, 0, exec_stream>>>(d_cv, d_fv, d_dominatee_mask, N_active, N_stride)
+            <<<APPLIED_GRID_SIZE, BLK_SIZE, 0, exec_stream>>>(d_cv, d_fv, d_dominatee_mask, N_active, N_stride, presence)
 
     switch (M) {
         case 1: LAUNCH_CONSTRAINT_DOMINATEE_BITMASK_KERNEL(1); break;
@@ -143,20 +207,25 @@ void compute_dominatee_bitmask_active(
         case 7: LAUNCH_CONSTRAINT_DOMINATEE_BITMASK_KERNEL(7); break;
         case 8: LAUNCH_CONSTRAINT_DOMINATEE_BITMASK_KERNEL(8); break;
         default:
-            printf("ERROR (RVEA frontzero): Unsupported objective count M = %d (max supported: 8)\n", M);
-            return;
+            constexpr int block_size = 128;
+            runtime_frontzero_kernel<<<dim3((N_active - 1) / block_size + 1, std::min(65535, N_tiles)), block_size, 0, exec_stream>>>(
+                d_cv, d_fv, d_dominatee_mask, presence, N_active, N_stride, M, N_tiles);
+            break;
     }
     #undef LAUNCH_CONSTRAINT_DOMINATEE_BITMASK_KERNEL
 
     CUDA_CHECK(cudaGetLastError());
 }
 
-template<unsigned int WPB>
+// Counts incoming domination bits for active individuals.
+template<
+    unsigned int WPB // input: scalar - warps per CUDA block
+>
 __global__ void count_dominatee_from_bitmask_kernel_active(
-    const uint32_t* __restrict__ d_dominatee_mask,  // input:  (N_active, N_tiles) - dominatee bitmask
-    int*            __restrict__ d_dominatee,       // output: (N_active,)          - dominatee count
-    int             N_active,                        // input:  scalar               - number of active individuals
-    int             N_tiles                          // input:  scalar               - bitmask words per row
+    const uint32_t* __restrict__ d_dominatee_mask,  // input: (N_active, N_tiles) - dominatee bitmask
+    int* __restrict__ d_dominatee,                  // output: (N_active,) - incoming count with a mask, presence flag without one
+    int N_active,                                   // input: scalar - number of active individuals
+    int N_tiles                                     // input: scalar - bitmask words per row
 )
 {
     constexpr unsigned int BLK_SIZE = WPB * WS;
@@ -209,11 +278,12 @@ __global__ void count_dominatee_from_bitmask_kernel_active(
     }
 }
 
+// Launches active-row domination popcounts.
 void count_dominatee_from_bitmask_active(
-    const uint32_t* d_dominatee_mask,  // input:  (N_active, N_tiles) - dominatee bitmask
-    int*            d_dominatee,       // output: (N_active,)          - dominatee count
-    int             N_active,          // input:  scalar               - number of active individuals
-    cudaStream_t    exec_stream        // input:  cudastream_t         - CUDA stream
+    const uint32_t* d_dominatee_mask,  // input: (N_active, N_tiles) - dominatee bitmask
+    int* d_dominatee,                  // output: (N_active,) - incoming count with a mask, presence flag without one
+    int N_active,                      // input: scalar - number of active individuals
+    cudaStream_t exec_stream           // input: scalar - CUDA stream ordering all queued work
 )
 {
     if (N_active <= 0) return;
@@ -227,43 +297,54 @@ void count_dominatee_from_bitmask_active(
     CUDA_CHECK(cudaGetLastError());
 }
 
+// Stateless transform used to count individuals with no incoming domination edges.
 struct is_zero_to_one_op {
-    __host__ __device__ int operator()(int x) const {
+    // Converts an incoming domination count into a front-zero indicator.
+    // return: scalar - one when the domination count is zero, otherwise zero
+    __host__ __device__ int operator()(
+        int x  // input: scalar - incoming domination count for one individual
+    ) const {
         return (x == 0) ? 1 : 0;
     }
 };
 
+// Stateless predicate used to compact indices of undominated individuals.
 struct is_zero_pred {
-    __host__ __device__ bool operator()(int x) const {
+    // Tests whether an individual has zero incoming domination count.
+    // return: scalar - true for an undominated individual
+    __host__ __device__ bool operator()(
+        int x  // input: scalar - incoming domination count for one individual
+    ) const {
         return x == 0;
     }
 };
 
 } // namespace
 
+// Compacts active undominated individuals and returns their count to the host.
 void rvea::extract_ndsort_frontzero(
-    const float* d_cv,                // input:  (N,)             - constraint values
-    const float* d_fv,                // input:  (M, N)           - fitness values
-    uint32_t*    d_dominatee_bitmask, // buffer: (N, N_tiles_max) - dominatee bitmask where N_tiles_max = (N + WS - 1) / WS
-    int*         d_dominatee,         // buffer: (N,)             - dominatee count
-    int*         d_frontzero_idx,     // output: (N,)             - global indices of front-zero individuals
-    int&         frontzero_cnt,       // output: scalar           - number of front-zero individuals
-    int          N_active,            // input:  scalar           - number of active individuals [0, N_active)
-    int          M,                   // input:  scalar           - number of objectives
-    int          N,                   // input:  scalar           - population capacity
-    cudaMemPool_t exec_pool,          // input:  cudamempool_t    - memory pool (reserved)
-    cudaStream_t exec_stream          // input:  cudastream_t     - CUDA stream
+    const float* d_cv,              // input: (N,) - constraint values
+    const float* d_fv,              // input: (M, N) - fitness values
+    uint32_t* d_dominatee_bitmask,  // buffer: (N, ceil(N / WS)) - optional packed edges; null computes presence directly
+    int* d_dominatee,               // buffer: (N,) - incoming count with a mask, presence flag without one
+    int* d_frontzero_idx,           // output: (N,) - device capacity; first frontzero_cnt entries are active undominated population indices
+    int& frontzero_cnt,             // output: scalar - number of front-zero individuals
+    int N_active,                   // input: scalar - number of active individuals [0, N_active)
+    int M,                          // input: scalar - number of objectives
+    int N,                          // input: scalar - population capacity
+    cudaMemPool_t exec_pool,        // input: scalar - memory pool (reserved)
+    cudaStream_t exec_stream        // input: scalar - CUDA stream ordering all queued work
 )
 {
     (void)exec_pool;
     frontzero_cnt = 0;
 
-    if (d_cv == nullptr || d_fv == nullptr || d_dominatee_bitmask == nullptr ||
+    if (d_cv == nullptr || d_fv == nullptr ||
         d_dominatee == nullptr || d_frontzero_idx == nullptr) {
         printf("ERROR (RVEA frontzero): Null pointer input.\n");
         return;
     }
-    if (N <= 0 || N_active < 0 || N_active > N || M < 1 || M > 8) {
+    if (N <= 0 || N_active < 0 || N_active > N || M < 1) {
         printf("ERROR (RVEA frontzero): Invalid input. N=%d, N_active=%d, M=%d\n", N, N_active, M);
         return;
     }
@@ -271,8 +352,15 @@ void rvea::extract_ndsort_frontzero(
         return;
     }
 
-    compute_dominatee_bitmask_active(d_cv, d_fv, d_dominatee_bitmask, N_active, N, M, exec_stream);
-    count_dominatee_from_bitmask_active(d_dominatee_bitmask, d_dominatee, N_active, exec_stream);
+    if (!d_dominatee_bitmask && N_active >= 65536) {
+        frontzero_presence_kernel<<<(N_active + 7) / 8, 256, 0, exec_stream>>>(
+            d_cv, d_fv, d_dominatee, N_active, N, M);
+        CUDA_CHECK(cudaGetLastError());
+    } else {
+        if (!d_dominatee_bitmask) CUDA_CHECK(cudaMemsetAsync(d_dominatee, 0, size_t(N_active) * sizeof(int), exec_stream));
+        compute_dominatee_bitmask_active(d_cv, d_fv, d_dominatee_bitmask, N_active, N, M, exec_stream, d_dominatee);
+        if (d_dominatee_bitmask) count_dominatee_from_bitmask_active(d_dominatee_bitmask, d_dominatee, N_active, exec_stream);
+    }
 
     frontzero_cnt = thrust::transform_reduce(
         thrust::cuda::par.on(exec_stream),

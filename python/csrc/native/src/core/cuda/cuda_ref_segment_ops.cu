@@ -6,19 +6,26 @@ namespace {
 
 constexpr int BLK_SIZE_COMMON = 256;
 
+// Combines head markers for an inclusive scan; no state or resources are owned.
 struct SegHeadPropagateOp {
+    // Keeps the new nonnegative segment head, otherwise retaining the preceding head.
+    // return: scalar - most recent nonnegative segment-head marker
     __host__ __device__ __forceinline__
-    int operator()(int a, int b) const
+    int operator()(
+        int a, // input: scalar - preceding propagated segment head
+        int b  // input: scalar - next head marker, negative when no head starts here
+    ) const
     {
         return (b >= 0) ? b : a;
     }
 };
 
+// Extracts reference indices and marks the start of each sorted reference segment.
 __global__ void mark_boundaries_extract_ref_kernel(
-    const ull* __restrict__ d_sorted_keys,      // input:  (N,) - sorted packed keys
-    int*       __restrict__ d_seg_head_idx,     // output: (N,) - boundary marker / segment-head workspace
-    int*       __restrict__ d_sorted_rpts_idx,  // output: (N,) - extracted reference indices
-    int                     N                   // input:  scalar
+    const ull* __restrict__ d_sorted_keys, // input: (N,) - sorted device keys with reference index in the high 32 bits
+    int* __restrict__ d_seg_head_idx,      // output: (N,) - device head markers: head position or -1 for non-heads
+    int* __restrict__ d_sorted_rpts_idx,   // output: (N,) - device reference index per sorted position
+    int N                                  // input: scalar - number of sorted key/value elements
 )
 {
     const int tidx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -32,10 +39,11 @@ __global__ void mark_boundaries_extract_ref_kernel(
     d_seg_head_idx[tidx] = is_boundary * tidx - (1 - is_boundary);
 }
 
+// Computes each sorted element position relative to its segment head.
 __global__ void compute_niche_rank_kernel(
-    const int* __restrict__ d_seg_head_idx,  // input:  (N,) - propagated segment-head index
-    int*       __restrict__ d_niche_rank,    // output: (N,) - local rank in segment
-    int                     N                // input:  scalar
+    const int* __restrict__ d_seg_head_idx, // input: (N,) - device propagated segment-head position per sorted element
+    int* __restrict__ d_niche_rank,         // output: (N,) - device zero-based rank within each reference segment
+    int N                                   // input: scalar - number of sorted key/value elements
 )
 {
     const int tidx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -48,16 +56,17 @@ __global__ void compute_niche_rank_kernel(
 
 namespace ref_segment_ops {
 
+// Sorts device key/index pairs and rebinds active pointers to the resulting ping-pong buffers.
 void run_cub_radix_sorting(
-    ull*&          d_keys_buf,
-    int*&          d_locidx_buf,
-    ull*           d_keys_buf_alt,
-    int*           d_locidx_buf_alt,
-    int            N,
-    cudaMemPool_t& exec_pool,
-    cudaStream_t   exec_stream,
-    int            begin_bit,
-    int            end_bit
+    ull*& d_keys_buf,         // update: (N,) - device keys; pointer rebound to the active sorted buffer
+    int*& d_locidx_buf,       // update: (N,) - device value indices; pointer rebound to the active sorted buffer
+    ull* d_keys_buf_alt,      // buffer: (N,) - alternate device key allocation, distinct from the active buffer
+    int* d_locidx_buf_alt,    // buffer: (N,) - alternate device value-index allocation, distinct from the active buffer
+    int N,                    // input: scalar - number of sorted key/value elements
+    cudaMemPool_t& exec_pool, // input: scalar - caller-owned CUDA pool for temporary allocations
+    cudaStream_t exec_stream, // input: scalar - CUDA stream ordering this operation
+    int begin_bit,            // input: scalar - first radix key bit, inclusive
+    int end_bit               // input: scalar - last radix key bit, exclusive
 )
 {
     if (N <= 0) return;
@@ -82,12 +91,13 @@ void run_cub_radix_sorting(
     d_locidx_buf = idx_double_buf.Current();
 }
 
+// Extracts reference indices and marks the start of each sorted reference segment.
 void mark_boundaries_extract_ref(
-    const ull*   d_sorted_keys,
-    int*         d_seg_head_idx,
-    int*         d_sorted_rpts_idx,
-    int          N,
-    cudaStream_t exec_stream
+    const ull* d_sorted_keys, // input: (N,) - sorted device keys with reference index in the high 32 bits
+    int* d_seg_head_idx,      // output: (N,) - device head markers: head position or -1 for non-heads
+    int* d_sorted_rpts_idx,   // output: (N,) - device reference index per sorted position
+    int N,                    // input: scalar - number of sorted key/value elements
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering this operation
 )
 {
     if (N <= 0) return;
@@ -99,11 +109,12 @@ void mark_boundaries_extract_ref(
     CUDA_CHECK(cudaGetLastError());
 }
 
+// Propagates segment-head positions in place with an inclusive device scan.
 void run_segment_head_scan(
-    int*            d_seg_head_idx,
-    int             N,
-    cudaMemPool_t&  exec_pool,
-    cudaStream_t    exec_stream
+    int* d_seg_head_idx,      // update: (N,) - device head markers replaced by propagated head positions
+    int N,                    // input: scalar - number of sorted key/value elements
+    cudaMemPool_t& exec_pool, // input: scalar - caller-owned CUDA pool for temporary allocations
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering this operation
 )
 {
     if (N <= 0) return;
@@ -123,11 +134,12 @@ void run_segment_head_scan(
     CUDA_CHECK(cudaFreeAsync(d_temp_storage, exec_stream));
 }
 
+// Computes each sorted element position relative to its segment head.
 void compute_niche_rank(
-    const int*     d_seg_head_idx,
-    int*           d_niche_rank,
-    int            N,
-    cudaStream_t   exec_stream
+    const int* d_seg_head_idx, // input: (N,) - device propagated segment-head position per sorted element
+    int* d_niche_rank,         // output: (N,) - device zero-based rank within each reference segment
+    int N,                     // input: scalar - number of sorted key/value elements
+    cudaStream_t exec_stream   // input: scalar - CUDA stream ordering this operation
 )
 {
     if (N <= 0) return;

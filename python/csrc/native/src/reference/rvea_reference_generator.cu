@@ -1,217 +1,186 @@
+#include "simplex_layer.cuh"
 #include "cuda_moea/reference/rvea_reference_generator.cuh"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <limits>
+#include <stdexcept>
 #include <utility>
 
 // ==================================================================================== //
 // Helper functions
 namespace {
 
-    // Computes the binomial coefficient C(n, k), i.e., "n choose k"
-    long long comb(int n, int k) {
-        if (k > n) return 0;
-        if (k == 0 || k == n) return 1;
-        k = std::min(k, n - k);
+    constexpr long long kMaxCount = std::numeric_limits<int>::max();
+
+    // Counts simplex points, saturating above the largest representable budget.
+    long long layer_size(
+        int divisions,  // input: scalar - positive simplex subdivision count
+        int M           // input: scalar - objective count
+    ) {
+        const long long n = static_cast<long long>(divisions) + M - 1;
+        const int k = std::min(M - 1, divisions);
         long long result = 1;
         for (int i = 1; i <= k; ++i) {
-            result *= (n - k + i);
-            result /= i;
+            result = result * (n - k + i) / i;
+            if (result > kMaxCount) return kMaxCount + 1;
         }
         return result;
     }
 
-    int compute_n_ref_raw(int N_approx, int M) {
-        int h1 = 0;
-        while (comb(h1 + M - 1, M - 1) <= N_approx) {
-            ++h1;
-        }
-        --h1;
+    struct LayerPlan {
+        int outer_divisions;
+        int outer_count;
+        int inner_divisions;
+        int inner_count;
+        long long next_budget;
+    };
 
-        long long N_layer1 = comb(h1 + M - 1, M - 1);
-        long long N_layer2 = 0;
-        if (h1 < M) {
-            int h2 = 1;
-            while (N_layer1 + comb(h2 + M - 1, M - 1) <= N_approx) {
-                ++h2;
-            }
-            --h2;
-            if (h2 > 0) {
-                N_layer2 = comb(h2 + M - 1, M - 1);
-            }
+    // Selects the two simplex layers and the first budget that would change the selection.
+    LayerPlan plan_layers(
+        int budget,  // input: scalar - approximate reference budget
+        int M        // input: scalar - objective count of at least two
+    ) {
+        budget = std::max(budget, M);
+        if (M == 2) return {budget - 1, budget, 0, 0, static_cast<long long>(budget) + 1};
+
+        LayerPlan plan{1, M, 0, 0, 0};
+        long long next_outer = layer_size(2, M);
+        while (next_outer <= budget) {
+            ++plan.outer_divisions;
+            plan.outer_count = static_cast<int>(next_outer);
+            next_outer = layer_size(plan.outer_divisions + 1, M);
         }
-        return static_cast<int>(N_layer1 + N_layer2);
+        plan.next_budget = next_outer;
+
+        if (plan.outer_divisions < M) {
+            const int remaining = budget - plan.outer_count;
+            long long next_inner = M;
+            while (next_inner <= remaining) {
+                ++plan.inner_divisions;
+                plan.inner_count = static_cast<int>(next_inner);
+                next_inner = layer_size(plan.inner_divisions + 1, M);
+            }
+            plan.next_budget = std::min(next_outer, plan.outer_count + next_inner);
+        }
+        return plan;
     }
 
-    int compute_even_n_ref_from_approx(int N_approx, int M) {
-        int N_ref = compute_n_ref_raw(N_approx, M);
-        if ((N_ref & 1) == 0) {
-            return N_ref;
+    // Advances to the next layer boundary while the generated point count is odd.
+    int compute_even_n_ref_from_approx(
+        int N_approx,  // input: scalar - approximate budget used to admit simplex layers
+        int M          // input: scalar - number of objectives
+    ) {
+        for (long long budget = N_approx; budget <= kMaxCount;) {
+            const auto plan = plan_layers(static_cast<int>(budget), M);
+            const int count = plan.outer_count + plan.inner_count;
+            if ((count & 1) == 0) return count;
+            budget = plan.next_budget;
         }
-
-        // First retry from N_approx + 1, then keep minimal upward search until even.
-        int adjusted_N = N_approx + 1;
-        do {
-            N_ref = compute_n_ref_raw(adjusted_N, M);
-            ++adjusted_N;
-        } while (N_ref & 1);
-
-        return N_ref;
+        throw std::overflow_error("no even RVEA reference count fits in int");
     }
 
-    // Internal helper: generates reference points for a single layer
-    // Returns: pair of (transposed_points, num_points)
-    // transposed_points: vector in row-major (M, num_points) layout
-    std::pair<std::vector<float>, int> generate_single_layer(int h, int M) {
-        long long num_points = comb(h + M - 1, M - 1);
-        int N_layer = static_cast<int>(num_points);
-        
-        std::vector<bool> mask(h + M - 1);
-        std::fill(mask.begin(), mask.begin() + (M - 1), true);
-        
-        // Pre-allocate output in transposed layout: (M, N_layer) row-major
-        std::vector<float> transposed(M * N_layer, 0.0f);
-        
-        int point_idx = 0;
-        
-        // Generate reference points using combinatorial approach
-        do {
-            // Build full combination vector with sentinel boundaries
-            std::vector<int> combo;
-            combo.reserve(M + 1);
-            combo.push_back(-1);
-            for (int i = 0; i < (int)mask.size(); ++i) {
-                if (mask[i]) combo.push_back(i);
-            }
-            combo.push_back(h + M - 1);
-            
-            // Compute and store coordinates for this reference point
-            // Store in column point_idx
-            for (int dim_idx = 0; dim_idx < M; ++dim_idx) {
-                float val = (combo[dim_idx+1] - combo[dim_idx] - 1) / static_cast<float>(h);
-                transposed[dim_idx * N_layer + point_idx] = val;
-            }
-            
-            ++point_idx;
-        } while (std::prev_permutation(mask.begin(), mask.end()));
-        
-        return {std::move(transposed), N_layer};
-    }
+    // Combines an outer simplex layer with an optional half-scaled inner layer.
+    // return: object - host (M, N_ref) objective-major coordinates and actual point count
+    std::pair<std::vector<float>, int> reference_points(
+        int N,  // input: scalar - approximate host reference-point budget
+        int M   // input: scalar - number of objectives
+    ) {
+        if (M == 1) return {{1.f}, 1};
+        const LayerPlan plan = plan_layers(N, M);
+        auto outer = reference_grid::simplex_layer(plan.outer_divisions, M, plan.outer_count);
+        if (plan.inner_count == 0) return {std::move(outer), plan.outer_count};
 
-    // Generates reference points using Das & Dennis method with two-layer approach
-    // Returns: pair of (transposed_points, N_ref)
-    std::pair<std::vector<float>, int> reference_points(int N, int M) {
-        // Step 1: Determine the largest h1 such that C(h1 + M - 1, M - 1) <= N
-        int h1 = 0;
-        while (comb(h1 + M - 1, M - 1) <= N) {
-            ++h1;
-        }
-        --h1;  // ensure not exceeding N
-        
-        // Step 2: Generate primary layer points
-        auto [layer1_points, N_layer1] = generate_single_layer(h1, M);
-        
-        // Step 3: Determine if secondary layer is needed and feasible
-        int h2 = 0;
-        std::vector<float> layer2_points;
-        int N_layer2 = 0;
-        
-        if (h1 < M) {
-            // Find largest h2 such that combined points don't exceed N
-            h2 = 1;
-            while (comb(h1 + M - 1, M - 1) + comb(h2 + M - 1, M - 1) <= N) {
-                ++h2;
-            }
-            --h2;
-            
-            if (h2 > 0) {
-                // Generate secondary layer points
-                auto [temp_points, temp_N] = generate_single_layer(h2, M);
-                N_layer2 = temp_N;
-                layer2_points.resize(M * N_layer2);
-                
-                // Transform secondary layer: scale by 0.5 and shift toward centroid
-                // Formula: 0.5 * (points + 1/M)
-                float centroid_val = 1.0f / M;
-                for (int point_idx = 0; point_idx < N_layer2; ++point_idx) {
-                    for (int dim_idx = 0; dim_idx < M; ++dim_idx) {
-                        float val = temp_points[dim_idx * N_layer2 + point_idx];
-                        layer2_points[dim_idx * N_layer2 + point_idx] = 0.5f * (val + centroid_val);
-                    }
-                }
+        const auto inner = reference_grid::simplex_layer(plan.inner_divisions, M, plan.inner_count);
+        const int N_ref = plan.outer_count + plan.inner_count;
+        const float centroid = 1.f / M;
+        std::vector<float> transposed(static_cast<std::size_t>(M) * N_ref);
+        for (int m = 0; m < M; ++m) {
+            auto output_row = transposed.data() + static_cast<std::size_t>(m) * N_ref;
+            const auto outer_row = outer.data() + static_cast<std::size_t>(m) * plan.outer_count;
+            const auto inner_row = inner.data() + static_cast<std::size_t>(m) * plan.inner_count;
+            std::copy_n(outer_row, plan.outer_count, output_row);
+            for (int i = 0; i < plan.inner_count; ++i) {
+                output_row[plan.outer_count + i] = 0.5f * (inner_row[i] + centroid);
             }
         }
-        
-        // Step 4: Combine both layers into final output
-        int N_ref = N_layer1 + N_layer2;
-        std::vector<float> transposed(M * N_ref, 0.0f);
-        
-        // Copy primary layer
-        for (int point_idx = 0; point_idx < N_layer1; ++point_idx) {
-            for (int dim_idx = 0; dim_idx < M; ++dim_idx) {
-                transposed[dim_idx * N_ref + point_idx] = layer1_points[dim_idx * N_layer1 + point_idx];
-            }
-        }
-        
-        // Copy secondary layer (if exists)
-        if (N_layer2 > 0) {
-            for (int point_idx = 0; point_idx < N_layer2; ++point_idx) {
-                for (int dim_idx = 0; dim_idx < M; ++dim_idx) {
-                    transposed[dim_idx * N_ref + N_layer1 + point_idx] =
-                        layer2_points[dim_idx * N_layer2 + point_idx];
-                }
-            }
-        }
-        
+
         return {std::move(transposed), N_ref};
+    }
+
+    // Normalizes objective-major reference columns using the selected accumulation type.
+    template<typename Norm>
+    std::vector<float> normalize_columns(
+        const std::vector<float>& points,  // input: (M, count) - nonzero reference columns
+        int M,                            // input: scalar - objective count
+        int count                         // input: scalar - reference count
+    ) {
+        std::vector<float> normalized(points.size());
+        for (int point = 0; point < count; ++point) {
+            Norm norm_sq = 0;
+            for (int m = 0; m < M; ++m) {
+                const Norm value = points[static_cast<std::size_t>(m) * count + point];
+                norm_sq += value * value;
+            }
+            const Norm norm = std::sqrt(norm_sq);
+            for (int m = 0; m < M; ++m) {
+                const auto index = static_cast<std::size_t>(m) * count + point;
+                normalized[index] = static_cast<float>(points[index] / norm);
+            }
+        }
+        return normalized;
     }
 
 } // end anonymous namespace
 
-int rvea::compute_N_ref(int N_approx, int M) {
+// Computes an even population count using the two-layer simplex construction.
+int rvea::compute_N_ref(
+    int N_approx,  // input: scalar - approximate budget used to admit simplex layers
+    int M          // input: scalar - number of objectives
+) {
+    if (N_approx <= 0 || M <= 0) throw std::invalid_argument("RVEA requires positive budget and objective count");
+    // A singleton reference still needs a pair of individuals for crossover.
+    if (M == 1) return 2;
     return compute_even_n_ref_from_approx(N_approx, M);
 }
 
 // ==================================================================================== //
 // Generate reference points on host side with normalization
 // Returns: tuple of (h_rps_trans, h_nrps_trans, N_ref)
-// h_rps_trans:  (M, N_ref) - reference points with zero padding, row-major
-// h_nrps_trans: (M, N_ref) - normalized reference points with zero padding, row-major
+// h_rps_trans:  (M, N_ref) - reference points in objective-major row-major storage
+// h_nrps_trans: (M, N_ref) - normalized reference points in objective-major row-major storage
 // N_ref: actual number of reference points generated (including both layers)
 // Layout: row-major (M, N_ref), where each column represents one reference point
+// Generates host simplex reference points and their L2-normalized directions.
+// return: object - host (M, N_ref) raw points, unit directions, and actual point count
 std::tuple<std::vector<float>, std::vector<float>, int> rvea::initialize_refpts(
-    int N,   // input: scalar - approximate number of desired points
-    int M    // input: scalar - number of objectives
+    int N,  // input: scalar - approximate host reference-point budget
+    int M   // input: scalar - number of objectives
 ) {
-    // Step 1: Generate reference points in transposed layout (M, N_ref)
-    // This now includes both primary and secondary layers
-    auto [h_rps_trans, N_ref] = reference_points(N, M);
+    if (N <= 0 || M <= 0) throw std::invalid_argument("RVEA requires positive budget and objective count");
+    auto [points, count] = reference_points(N, M);
+    auto normalized = M <= 8 ? normalize_columns<float>(points, M, count)
+                             : normalize_columns<double>(points, M, count);
+    return {std::move(points), std::move(normalized), count};
+}
 
-    // Match EvoX uniform_sampling: boundary coordinates are lifted before
-    // cosine-based association so that no reference direction contains zeros.
-    for (float& value : h_rps_trans) {
-        value = std::max(value, 1e-6f);
+// Floors simplex components before L2 normalization.
+// return: object - host (M, N_ref) floored points, normalized directions, and actual count
+std::tuple<std::vector<float>, std::vector<float>, int> rvea::initialize_refpts(
+    int budget,             // input: scalar - approximate reference budget, raised to M
+    int M,                  // input: scalar - positive objective count
+    float component_floor   // input: scalar - finite nonnegative raw-component floor
+) {
+    if (M <= 0 || !std::isfinite(component_floor) || component_floor < 0.f) {
+        throw std::invalid_argument("reference points require M > 0 and a finite nonnegative floor");
     }
-    
-    // Step 2: Allocate normalized array in fp32 for computation
-    std::vector<float> h_nrps_trans_fp32(M * N_ref, 0.0f);
-    
-    // Step 3: Compute normalized reference points in fp32 (high precision)
-    for (int point_idx = 0; point_idx < N_ref; ++point_idx) {
-        // Calculate L2 norm in fp32
-        float sum_sq = 0.0f;
-        for (int dim_idx = 0; dim_idx < M; ++dim_idx) {
-            float val = h_rps_trans[dim_idx * N_ref + point_idx];
-            sum_sq += val * val;
-        }
-        float norm = sqrtf(sum_sq);
-        
-        // Normalize in fp32
-        for (int dim_idx = 0; dim_idx < M; ++dim_idx) {
-            h_nrps_trans_fp32[dim_idx * N_ref + point_idx] = 
-                h_rps_trans[dim_idx * N_ref + point_idx] / norm;
-        }
+    if (M == 1) {
+        const float raw = std::max(1.f, component_floor);
+        return {{raw}, {1.f}, 1};
     }
-    
-    return std::make_tuple(std::move(h_rps_trans), std::move(h_nrps_trans_fp32), N_ref);
+    auto [points, count] = reference_points(budget, M);
+    for (float& value : points) value = std::max(value, component_floor);
+    auto normalized = normalize_columns<double>(points, M, count);
+    return {std::move(points), std::move(normalized), count};
 }

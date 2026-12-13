@@ -80,6 +80,9 @@ struct ReferenceDirectionView {
     const float* gamma = nullptr;          // optional nearest-neighbor angle per direction
     int objective_count = 0;
     int count = 0;
+    const int* cells = nullptr; // optional index owned and refreshed by the provider
+    int simplex_h = 0;          // nonzero only for a verified complete 3-D lattice
+    const float4* inverse_scale = nullptr; // adapted lattice scale in device storage
 };
 
 struct RunResult {

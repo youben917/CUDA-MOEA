@@ -6,36 +6,28 @@
 #include <string>
 #include <cctype>
 
-#include "cuda_utils.cuh"
-/**
- * @brief Timer class for simplified timing operations
- * 
- * Provides high-resolution timing functionality with automatic initialization
- * and easy-to-use interface for measuring elapsed time in milliseconds.
- */
+#include "cuda_moea/core/cuda/cuda_utils.cuh"
+// Timer class for simplified timing operations
+//
+// Provides high-resolution timing functionality with automatic initialization
+// and easy-to-use interface for measuring elapsed time in milliseconds.
 class Timer {
 private:
-    std::chrono::high_resolution_clock::time_point start_time_;
-    
+    std::chrono::high_resolution_clock::time_point start_time_; // object - host clock timestamp recorded by the latest start()
+
 public:
-    /**
-     * @brief Constructor that automatically starts timing
-     */
+    // Starts a host clock timer.
     Timer() {
         start();
     }
-    
-    /**
-     * @brief Start or restart the timer
-     */
+
+    // Restarts the host clock timer.
     void start() {
         start_time_ = std::chrono::high_resolution_clock::now();
     }
-    
-    /**
-     * @brief Get elapsed time in milliseconds
-     * @return Elapsed time since start() was called, in milliseconds
-     */
+
+    // Measures host elapsed time since the last start, in milliseconds.
+    // return: scalar - elapsed host milliseconds
     double elapsed_ms() const {
         auto end_time = std::chrono::high_resolution_clock::now();
         auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time_);
@@ -43,37 +35,38 @@ public:
     }
 };
 
-/**
- * @brief Template function to time the execution of any callable
- * 
- * @tparam Func Callable type (function, lambda, etc.)
- * @param func_name Name of the function for display purposes
- * @param func The callable to be timed
- * @param print_immediately Whether to print timing result immediately
- * @return Elapsed time in milliseconds
- */
+// Template function to time the execution of any callable
+//
+// @tparam Func Callable type (function, lambda, etc.)
+// Invokes a callable once and measures host elapsed time, optionally printing it.
+// return: scalar - elapsed host milliseconds without an added GPU wait
 template<typename Func>
-inline double time_function(const std::string& func_name, Func&& func, bool print_immediately = true) {
+inline double time_function(
+    const std::string& func_name, // input: object - label used in optional timing output
+    Func&& func,                  // input: object - callable invoked once; no CUDA synchronization is added
+    bool print_immediately = true // input: scalar - whether to print elapsed milliseconds
+) {
     Timer timer;
     func();
     // CUDA_CHECK(cudaDeviceSynchronize()); // Ensure all GPU operations are completed
     double elapsed = timer.elapsed_ms();
-    
+
     if (print_immediately) {
-        std::cout << std::left << std::setw(40) << func_name 
+        std::cout << std::left << std::setw(40) << func_name
                   << std::setw(15) << std::fixed << std::setprecision(3) << elapsed << std::endl;
     }
-    
+
     return elapsed;
 }
 
-/**
- * @brief Initialize timing output format with headers
- * 
- * Prints a formatted header for timing statistics output.
- */
+// Initialize timing output format with headers
+//
+// Prints a formatted header for timing statistics output.
 
-inline void nsga_iteration_start_output(const std::string& algo_type) {
+// Prints the normalized algorithm label before iteration timing.
+inline void nsga_iteration_start_output(
+    const std::string& algo_type // input: object - algorithm label; unrecognized values display NSGA3
+) {
     std::string algo_upper = algo_type;
     for (char& ch : algo_upper) {
         ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
@@ -86,20 +79,19 @@ inline void nsga_iteration_start_output(const std::string& algo_type) {
     std::cout << "\n=== CUDA-" << algo_upper << " Iterater Starts ===" << std::endl;
 }
 
+// Prints the timing table title and column labels.
 inline void init_timing_output() {
     std::cout << "\n=== Detailed Function Execution Time Statistics ===" << std::endl;
     std::cout << std::left << std::setw(40) << "Function Name" << std::setw(15) << "Time (ms)" << std::endl;
     std::cout << std::string(50, '-') << std::endl;
 }
 
-/**
- * @brief Print total execution time with formatting
- * 
- * @param total_time_ms Total execution time in milliseconds
- */
-inline void print_total_time(double total_time_ms) {
+// Prints total elapsed milliseconds beneath the timing table.
+inline void print_total_time(
+    double total_time_ms // input: scalar - total elapsed milliseconds to print
+) {
     std::cout << std::string(50, '-') << std::endl;
-    std::cout << std::left << std::setw(40) << "Total NSGA-3 Iteration Execution Time" 
+    std::cout << std::left << std::setw(40) << "Total NSGA-3 Iteration Execution Time"
               << std::setw(15) << std::fixed << std::setprecision(3) << total_time_ms << std::endl;
     std::cout << std::string(50, '=') << std::endl;
 }

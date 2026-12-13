@@ -14,20 +14,19 @@ set_property(TARGET _C PROPERTY POSITION_INDEPENDENT_CODE ON)
 
 if(TORCH_CXX_FLAGS)
     separate_arguments(CUDA_MOEA_TORCH_FLAGS NATIVE_COMMAND "${TORCH_CXX_FLAGS}")
-    target_compile_options(_C PRIVATE ${CUDA_MOEA_TORCH_FLAGS})
-    target_compile_options(cuda_moea_native PRIVATE ${CUDA_MOEA_TORCH_FLAGS})
+    # The extension and the standalone runners share C++ types with the core.
+    target_compile_options(cuda_moea_native PUBLIC ${CUDA_MOEA_TORCH_FLAGS})
 endif()
 
-if(NOT CUDA_MOEA_PYTHON_OUTPUT_DIR)
-    set(CUDA_MOEA_PYTHON_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/package")
-endif()
 set_target_properties(_C PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CUDA_MOEA_PYTHON_OUTPUT_DIR}")
 
 set_target_properties(cuda_moea_native PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CUDA_MOEA_PYTHON_OUTPUT_DIR}/lib"
     BUILD_RPATH_USE_ORIGIN ON)
-set_property(TARGET _C APPEND PROPERTY BUILD_RPATH "$ORIGIN/lib")
+set_target_properties(_C PROPERTIES
+    BUILD_WITH_INSTALL_RPATH ON
+    INSTALL_RPATH "$ORIGIN/lib;$ORIGIN/../torch/lib")
 
 # An exact SDK fingerprint deliberately invalidates independently built plugins
 # when the host-side C++ contract, core implementation or toolchain changes.

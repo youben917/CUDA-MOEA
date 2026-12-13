@@ -1,7 +1,7 @@
 #pragma once
 
-#include "gpu_adaptation.cuh"
-#include "cuda_utils.cuh"
+#include "cuda_moea/core/cuda/gpu_adaptation.cuh"
+#include "cuda_moea/core/cuda/cuda_utils.cuh"
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 using ull = unsigned long long;
 using ll  = long long;
@@ -39,9 +39,9 @@ constexpr int MAX_THREADS_PER_SM = gpu::models::rtx6000pro::MAX_THREADS_PER_SM;
 // constexpr int SM_COUNT           = gpu::models::h800::SM_COUNT;
 // constexpr int MAX_THREADS_PER_SM = gpu::models::h800::MAX_THREADS_PER_SM;
 
-// Warp size and maximum objectives
+// Warp size and fixed-size objective storage
 constexpr int WS    = 32;  // NVIDIA warp size
-constexpr int MAX_M = 8;   // Maximum number of objectives supported
+constexpr int MAX_M = 8;   // Objective capacity of the low-dimensional specializations
 
 constexpr float FEASIBLE_CV  = 0.0f;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

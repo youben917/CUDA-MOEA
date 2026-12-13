@@ -75,7 +75,7 @@ class CMakeBuild(build_ext):
         command = self.get_finalized_command("build_py")
         source = Path(command.get_package_dir("cuda_moea"))
         built = Path(self.build_lib) / "cuda_moea"
-        for name in ("sdk", "lib", "native_problems"):
+        for name in ("bin", "sdk", "lib", "native_problems"):
             if (built / name).exists() and (built / name).resolve() != (source / name).resolve():
                 if (source / name).exists():
                     shutil.rmtree(source / name)

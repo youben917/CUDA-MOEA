@@ -1,608 +1,467 @@
 #include <math_constants.h>
-#include <cmath> 
+#include <algorithm>
+#include <cub/device/device_scan.cuh>
+#include "cuda_moea/selection/nsga3/kernels/association.cuh"
 
-#include "cuda_moea/core/cuda/time_utils.h"
 #include "cuda_moea/core/cuda/cuda_globals.cuh"
-#include "cuda_moea/core/cuda/cuda_utils.cuh"
-#include "cuda_moea/core/cuda/cuda_transpose.cuh"
-#include "cuda_moea/core/cuda/cuda_warpreduce.cuh"
-#include "cuda_moea/core/cuda/cuda_atomops.cuh"
-#include "cuda_moea/core/cuda/cuda_vecops.cuh"
 
-// ========================================================================================================== //
-// ======================================================================================== //
-// KERNEL: Association Phase 1 - Fused Distance Computation and Partial Reduction
-// ======================================================================================== //
-// PURPOSE:
-//   Compute perpendicular distances between normalized fitness vectors and reference
-//   points using the numerically stable residual formula:
-//     dist² = ||nfit - (nfit · nrp) × nrp||² = Σ(nfit[m] - dot × nrp[m])²
-//   This avoids catastrophic cancellation that occurs with: dist² = ||nfit||² - (nfit · nrp)²
-//   Perform partial reduction across Y-dimension blocks to find local minima.
-//
-// ALGORITHM:
-//   1. Cooperative data loading into shared memory with perfect coalescing:
-//      - Load d_ndsfv[(m, nfit_idx)] → s_nfit[tile][f][m]
-//      - Load d_nrps[(m, nrps_idx)] → s_nrps[tile][r][m]
-//   2. Prefetch fitness vectors from SMEM to registers to hide latency
-//   3. Compute dot products using FMA tree: nfit · nrp
-//   4. Compute squared distances using residual formula (numerically stable):
-//      dist² = Σ(nfit[m] - dot × nrp[m])²
-//   5. Update best (min_dist², argmin_idx) with deterministic tie-breaking
-//   6. Write partial results to global memory for Phase 2 reduction
-//
-// NUMERICAL STABILITY:
-//   The residual formula avoids subtracting two nearly-equal large values when
-//   nfit and nrp are nearly parallel. Instead, it computes small residuals first,
-//   then squares and accumulates them - preserving precision throughout.
-//
-// DETERMINISTIC TIE-BREAKING:
-//   When multiple reference points have equal distance², the smaller index wins.
-//   This ensures reproducible results across identical runs.
-//
-// MEMORY HIERARCHY OPTIMIZATION:
-//   Global Memory → L1 Cache → Shared Memory → Registers → ALU
-//   - Perfect coalescing at Global→L1 stage (column-major transposed layout)
-//   - Zero bank conflicts in SMEM access pattern
-//   - Register-level computation for maximum throughput
-//
-// TEMPLATE PARAMETERS:
-//   TF:  Tile size along N_nds dimension per warp (default: 8)
-//        Each warp processes TF fitness vectors simultaneously
-//   TR:  Tile size along N_ref dimension per warp (default: 32)
-//        Each warp processes TR reference points per iteration
-//   WPB: Warps per block (default: 8)
-//        Total parallelism per thread block
-//   M:   Number of objectives (compile-time constant for loop unrolling)
-//        Enables aggressive compiler optimization
-//
-// BLOCK DECOMPOSITION:
-//   Grid:  (N_btf, N_btr) 
-//          N_btf = ceil(N_nds / BTF), N_btr = ceil(N_ref / BTR)
-//   Block: Processes BTF × BTR tile 
-//          BTF = WPB * TF (e.g., 8*8=64), BTR = WPB * TR (e.g., 8*32=256)
-//   Warp:  Processes TF × BTR sub-tile
-//          Each warp owns TF fitness vectors and iterates over all reference points
-//
-// PARAMETERS:
-//   INPUT:
-//     d_ndsfv: (M, N_nds) const float* - Normalized fitness vectors (transposed)
-//                   Memory Layout: Column-major, element access: d_ndsfv[m * N_nds + idx]
-//                   Ensures coalesced access when threads load consecutive individuals
-//     d_nrps: (M, N_ref) const float* - Normalized reference points (transposed)
-//                   Memory Layout: Column-major, element access: d_nrps[m * N_ref + idx]
-//                   Enables coalesced loads for reference point data
-//     N_nds:        int - Number of non-dominated individuals (fitness vectors)
-//     N_ref:        int - Number of reference points
-//   OUTPUT:
-//     d_assoc_blkx_min:   (N_btr, N_nds) float* - Partial minimum squared distances
-//                   Memory Layout: d_assoc_blkx_min[blockIdx.y * N_nds + nfit_idx]
-//                   Each Y-block writes its local minima for Phase 2 reduction
-//     d_assoc_blkx_amin:  (N_btr, N_nds) int* - Partial argmin reference point indices
-//                   Memory Layout: d_assoc_blkx_amin[blockIdx.y * N_nds + nfit_idx]
-//                   Stores corresponding reference point index for each minimum
-// ======================================================================================================================================= //
-template<int WPB = 8, int M = 3>
-__global__ void association_phase1_kernel(
-    const float* __restrict__ d_ndsfv,        // input: (M, N_nds), fitness normalized by intercept (note that could be larger than 1)
-    const float* __restrict__ d_nrps,         // input: (M, N_ref), normalized reference points 
-    float* __restrict__ d_assoc_blkx_min,     // output: min    of each block indexed by blockIdx.x
-    int*   __restrict__ d_assoc_blkx_amin,    // output: argmin of each block indexed by blockIdx.x
-    int N_nds,                                // input: scalar 
-    int N_ref                                 // input: scalar 
-)
-{
-    // ====================================================================
-    // Constants - Keep similar tile sizes to original
-    // ====================================================================
-    constexpr int BS = WPB * WS;   // Match block size for better loading
-    // ====================================================================
-    // Thread indexing
-    // ====================================================================
-    const int  tidx       = threadIdx.x;
-    const int  nfit_idx   = blockIdx.x * BS + tidx;
-    const bool valid_nfit = (nfit_idx < N_nds);
-    
-    // ====================================================================
-    // Shared memory for reference points
-    // ====================================================================
-    __shared__ float s_nrps[M][BS];
-    
-    // ====================================================================
-    // Prepare for parallel loading
-    // ====================================================================
-    float reg_x[M];
-    
-    // Initialize per-thread reduction variables - SCALARS ONLY!
-    float my_min = CUDART_INF_F;
-    int my_amin  = -1;
-    
-    // Prepare reference tile boundaries
-    const int ref_start = blockIdx.y * BS;
-    const int ref_end   = min(ref_start + BS, N_ref);
-    const int ref_idx   = ref_start + tidx;
-    
-    // ====================================================================
-    // Merged loop: Load fitness vectors AND reference points cooperatively
-    // All threads participate in both operations!
-    // NOTE: Removed sqr_nfit accumulation - no longer needed with residual formula
-    // ====================================================================
-    #pragma unroll
-    for (int m = 0; m < M; ++m) {
-        // Load fitness vector (per-thread, into registers)
-        reg_x[m] = valid_nfit ? d_ndsfv[m * N_nds + nfit_idx] : 0.f;
-        // Load reference points (cooperative, into shared memory)
-        s_nrps[m][tidx] = (ref_idx < N_ref) ? d_nrps[m * N_ref + ref_idx] : 0.f;
-    }
-    __syncthreads();
-    
-    // ====================================================================
-    // Each thread compares its fitness against all refs in shared memory
-    // ====================================================================
-    if (valid_nfit) {
-        // Determine how many refs to process in this tile
-        const int num_refs_in_tile = ref_end - ref_start;
-        
-        for (int r = 0; r < num_refs_in_tile; ++r) {
-            const int glb_ref_idx = ref_start + r;
-            
-            // ============================================================
-            // STAGE 1: Compute dot product (nfit · nrp)
-            // ============================================================
-            float dot = 0.f;
-            #pragma unroll
-            for (int m = 0; m < M; ++m) {
-                dot = fmaf(reg_x[m], s_nrps[m][r], dot);
-            }
-            
-            // ============================================================
-            // STAGE 2: Compute perpendicular distance² using residual formula
-            // ============================================================
-            // Numerically stable formula: dist² = ||nfit - dot × nrp||²
-            // This avoids catastrophic cancellation when nfit ≈ parallel to nrp
-            // Each residual component is small, so squaring and summing is stable
-            float dist_sq = 0.f;
-            #pragma unroll
-            for (int m = 0; m < M; ++m) {
-                // residual[m] = nfit[m] - projection[m] = nfit[m] - dot * nrp[m]
-                const float residual = reg_x[m] - dot * s_nrps[m][r];
-                dist_sq = fmaf(residual, residual, dist_sq);
-            }
-            
-            // ============================================================
-            // STAGE 3: Update minimum with deterministic tie-breaking
-            // ============================================================
-            // Tie-breaking rule: when distances are equal, smaller index wins
-            // This ensures reproducible results across identical runs
-            if (dist_sq < my_min || (dist_sq == my_min && glb_ref_idx < my_amin)) {
-                my_min  = dist_sq;
-                my_amin = glb_ref_idx;
-            }
-        }
+#include "cuda_moea/core/cuda/cuda_cosine_argmax.cuh"
 
-        // Write results immediately after computation
-        const long long out_idx    = (long long)blockIdx.y * (long long)N_nds + (long long)nfit_idx;
-        d_assoc_blkx_min[out_idx]  = my_min;
-        d_assoc_blkx_amin[out_idx] = my_amin;
-    }
-}
-// ================================================================================================= //
-// LAUNCHER: Association Phase 1 Kernel Launcher (Template Specialization)
-// ================================================================================================= //
-// PURPOSE:
-//   Configure and launch association_phase1_kernel with compile-time optimized
-//   tile sizes based on the number of objectives M. This launcher provides the
-//   bridge between runtime parameters and compile-time template instantiation.
-//
-// OPTIMIZATION STRATEGY:
-//   By fixing M at compile-time, the compiler can:
-//   - Fully unroll all M-dependent loops
-//   - Optimize register allocation for FMA operations
-//   - Eliminate runtime branching in inner loops
-//   - Enable instruction-level parallelism (ILP)
-//
-// GRID CONFIGURATION:
-//   Block size: WPB * WS = 8 * 32 = 256 threads
-//               Optimal for SM occupancy and warp scheduling
-//   Grid dim X: ceil(N_nds / BTF) where BTF = WPB * TF
-//               Covers all fitness vectors with minimal padding
-//   Grid dim Y: ceil(N_ref / BTR) where BTR = WPB * TR
-//               Enables parallel processing of reference point partitions
-//
-// TEMPLATE PARAMETERS:
-//   M: Number of objectives (determines loop unrolling depth)
-//      Supported values: 1-8 (extensible by adding more instantiations)
-//
-// PARAMETERS:
-//   INPUT:
-//     d_ndsfv: (M, N_nds) float* - Normalized fitness vectors (transposed)
-//                   Transposed layout ensures coalesced memory access
-//     d_nrps: (M, N_ref) float* - Normalized reference points (transposed)
-//                   Column-major format for efficient column loads
-//     N_nds:        int - Number of individuals (fitness vectors)
-//     N_ref:        int - Number of reference points
-//   OUTPUT:
-//     d_assoc_blkx_min:   (N_btr, N_nds) float* - Partial minimum squared distances
-//                   Intermediate results for Phase 2 global reduction
-//     d_assoc_blkx_amin:  (N_btr, N_nds) int* - Partial argmin indices
-//                   Reference point indices corresponding to partial minima
-// ================================================================================================= //
-template<int M>
-void launch_kernel_with_M(
-    float* d_ndsfv,                // input:    (M, N_nds)
-    float* d_nrps,                 // input:    (M, N_ref)
-    float* d_assoc_blkx_min,       // buffer: (N_btr, N_nds)
-    int*   d_assoc_blkx_amin,      // buffer: (N_btr, N_nds)
-    int    N_nds,                  // input:    scalar
-    int    N_ref,                  // input:    scalar
-    cudaStream_t exec_stream       // input:  cudaStream_t - CUDA execution stream
-) {   
-    constexpr int WPB_ASSOC = 8;                           // Warps per block
-    constexpr int BLK_SIZE = WPB_ASSOC * WS;               // 8 * 32 = 256 threads
-    // FIXED: Grid X dimension based on actual block processing size
-    const int N_btf = (N_nds + BLK_SIZE - 1) / BLK_SIZE;   // blockIdx.x direction (column)
-    const int N_btr = (N_ref + BLK_SIZE - 1) / BLK_SIZE;   // blockIdx.y direction (row)            
-    dim3 grid_dim(N_btf, N_btr);
-    // Launch with correct block size
-    association_phase1_kernel<WPB_ASSOC, M><<<grid_dim, BLK_SIZE, 0, exec_stream>>>
-                    (d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref);
-    CUDA_CHECK(cudaGetLastError());
-}
-
-// template<int M>
-// void launch_kernel_with_M(
-//     float* d_ndsfv,                // input:    (M, N_nds)
-//     float* d_nrps,                // input:    (M, N_ref)
-//     float* d_assoc_blkx_min,      // buffer: (N_btr, N_nds)
-//     int* d_assoc_blkx_amin,       // buffer: (N_btr, N_nds)
-//     int N_nds,                    // input:    scalar
-//     int N_ref                     // input:    scalar
-// ) {  
-//     // Kernel configuration constants
-//     constexpr int WPB = 8;            // Warps per block
-//     constexpr int TF  = 8;            // Compile-time TF based on M
-//     constexpr int BTF = WPB * TF;     // Block tile along N_nds (e.g., 8*8=64)
-//     constexpr int BTR = WPB * WS;     // Block tile along N_ref (e.g., 8*32=256)
-
-//     // Grid dimensions
-//     const int N_btf = (N_nds + BTF - 1) / BTF;  // Number of blocks along N_nds
-//     const int N_btr = (N_ref + BTR - 1) / BTR;  // Number of blocks along N_ref
-//     dim3 grid_dim(N_btf, N_btr);
-
-//     // Launch kernel with compile-time template parameters
-//     association_phase1_kernel<WPB, M><<<grid_dim, BTR>>>
-//                     (d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref);
-//     CUDA_CHECK(cudaGetLastError());
-// }
 
 // ================================================================================================= //
 // LAUNCHER: Association Phase 1 Dynamic Dispatcher
 // ================================================================================================= //
-// PURPOSE:
-//   Dispatch to the appropriate compile-time specialized launcher based on
-//   runtime value of M. This function serves as the dynamic entry point that
-//   enables full template unrolling while supporting runtime flexibility.
-//
-// DESIGN RATIONALE:
-//   CUDA kernels require compile-time template parameters for optimal performance,
-//   but applications often need runtime flexibility. This dispatcher bridges the gap
-//   by mapping runtime M values to compile-time template instantiations.
-//
-// SUPPORTED M VALUES: 
-//   1, 2, 3, 4, 5, 6, 7, 8
-//   (extensible by adding cases to the switch statement)
-//
-// ERROR HANDLING:
-//   Unsupported M values trigger an error message and graceful return.
-//   This prevents undefined behavior while maintaining API flexibility.
-//
-// PARAMETERS:
-//   INPUT:
-//     d_ndsfv: (M, N_nds) float* - Normalized fitness vectors (transposed)
-//                   Column-major layout for optimal memory coalescing
-//     d_nrps: (M, N_ref) float* - Normalized reference points (transposed)
-//                   Transposed format enables efficient parallel loads
-//     M:            int - Number of objectives (runtime parameter)
-//                   Dispatches to corresponding template specialization
-//     N_nds:        int - Number of individuals
-//     N_ref:        int - Number of reference points
-//   OUTPUT:
-//     d_assoc_blkx_min:   (N_btr, N_nds) float* - Partial minimum squared distances
-//                   Stores local minima for each Y-block partition
-//     d_assoc_blkx_amin:  (N_btr, N_nds) int* - Partial argmin indices
-//                   Reference point indices for Phase 2 global reduction
-// ================================================================================================= //
+// Dispatches the objective-specialized first association reduction.
 void launch_assoc_phase1_kernel(
-    float* d_ndsfv,              // input: (M, N_nds) - transposed fitness
-    float* d_nrps,               // input: (M, N_ref) - transposed ref points
-    float* d_assoc_blkx_min,     // output: (N_btr, N_nds) - partial min
-    int*   d_assoc_blkx_amin,    // output: (N_btr, N_nds) - partial argmin
-    int    N_nds,           
-    int    N_ref,
-    int    M,
-    cudaStream_t exec_stream     // input:  cudaStream_t - CUDA execution stream
+    float* d_ndsfv,           // input: (M, N_nds) - intercept-normalized fitness
+    float* d_nrps,            // input: (M, N_ref) - L2-normalized ref points
+    float* d_assoc_blkx_min,  // output: (N_btr, N_nds) - device partial maximum cosine; N_btr = ceil(N_ref / 256)
+    int* d_assoc_blkx_amin,   // output: (N_btr, N_nds) - device reference index attaining the partial maximum cosine; N_btr = ceil(N_ref / 256)
+    int N_nds,                // input: scalar - number of non-dominated individuals
+    int N_ref,                // input: scalar - number of reference points
+    int M,                    // input: scalar - number of objectives
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
 ){
-    // Runtime dispatch to compile-time specialized templates
     switch (M) {
-        case 1: launch_kernel_with_M<1>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
-        case 2: launch_kernel_with_M<2>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
-        case 3: launch_kernel_with_M<3>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
-        case 4: launch_kernel_with_M<4>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
-        case 5: launch_kernel_with_M<5>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
-        case 6: launch_kernel_with_M<6>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
-        case 7: launch_kernel_with_M<7>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
-        case 8: launch_kernel_with_M<8>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
+        case 1: cosine_argmax::launch<1>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
+        case 2: cosine_argmax::launch<2>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
+        case 3: cosine_argmax::launch<3>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
+        case 4: cosine_argmax::launch<4>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
+        case 5: cosine_argmax::launch<5>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
+        case 6: cosine_argmax::launch<6>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
+        case 7: cosine_argmax::launch<7>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
+        case 8: cosine_argmax::launch<8>(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, exec_stream); break;
         default:
-            printf("ERROR (Association): Unsupported objective count M = %d (max supported: 8)\n", M);
+            if (M > 8) {
+                cosine_argmax::launch_runtime(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin,
+                                              N_nds, N_ref, M, exec_stream);
+            } else {
+                fprintf(stderr, "Objective count must be positive (M = %d)\n", M);
+            }
             return;
     }
 }
 
 // ======================================================================================================================= //
-// KERNEL: Association Phase 2 - Final Reduction Across Y-Blocks
+// KERNEL: Association Phase 2 - Final Reduction Across Y-Blocks (Angle-Based)
 // ======================================================================================================================= //
 // PURPOSE:
 //   Reduce partial results from Phase 1 across all Y-dimension blocks to produce
-//   final association distances and reference point indices for each individual.
-//   This kernel performs the global reduction that completes the association process.
+//   final association cosine values and reference point indices for each individual.
 //
 // ALGORITHM:
 //   For each individual (fitness vector):
 //     1. Sequential scan: Iterate through all N_btr partial results from Phase 1
-//     2. Global minimum tracking: Maintain running minimum distance² and argmin index
-//     3. Tie-breaking: Apply deterministic rule when distances are equal (smaller index wins)
-//     4. Distance conversion: Apply sqrt to convert distance² to Euclidean distance
-//     5. Atomic-free writeback: Write final results directly to output arrays
+//     2. Global maximum tracking: Maintain running maximum cosine and argmax index
+//     3. Tie-breaking: Apply deterministic rule (smaller index wins)
+//     4. Output conversion: Convert cos to angle via acos for compatibility
 //
-// PARALLELIZATION STRATEGY:
-//   - Embarrassingly parallel: Each thread independently processes one complete row
-//   - No inter-thread communication required (no shared memory or atomics)
-//   - Grid-stride loop not used: Assumes N_nds < max_grid_size * block_size
-//   - Simple 1D thread mapping: tidx = blockIdx.x * blockDim.x + threadIdx.x
+// NOTE ON OUTPUT:
+//   To maintain semantic compatibility with perpendicular distance version,
+//   we output the ANGLE (in radians) rather than cosine value.
+//   This ensures "smaller d_asdist = better association" semantic is preserved.
 //
-// DETERMINISTIC TIE-BREAKING:
-//   When multiple reference points have equal distance, select the one with
-//   smallest index to ensure deterministic and reproducible results across runs.
-//   Condition: (dist == local_min && aidx >= 0 && aidx < local_amin)
-//   This rule is consistent with Phase 1 kernel for end-to-end determinism.
-//
-// MEMORY LAYOUT:
-//   INPUT:  d_assoc_blkx_min[blk_idx * N_nds + nfit_idx]  (row-major, N_btr rows × N_nds cols)
-//   OUTPUT: d_asdist[nfit_idx], d_asrpts_idx[nfit_idx]  (1D arrays of length N_nds)
-//
-// NUMERICAL STABILITY:
-//   The sqrt operation is deferred until this final stage to:
-//   - Reduce floating-point operations in Phase 1
-//   - Maintain precision during distance comparisons
-//   - Enable efficient comparison using squared distances
-//
-// PARAMETERS:
-//   INPUT:
-//     d_assoc_blkx_min:  (N_btr, N_nds) const float* - Partial min squared distances from Phase 1
-//                  Memory Layout: Row-major, d_assoc_blkx_min[blk_idx][nfit_idx]
-//                  Each row contains partial results from one Y-block
-//     d_assoc_blkx_amin: (N_btr, N_nds) const int* - Partial argmin indices from Phase 1
-//                  Memory Layout: Row-major, d_assoc_blkx_amin[blk_idx][nfit_idx]
-//                  Corresponding reference point indices for partial minima
-//     N_nds:       int - Number of individuals (output array length)
-//     N_btr:       int - Number of Y-blocks (reduction dimension size)
-//   OUTPUT:
-//     d_asdist:    (N_nds,) float* - Final association distances
-//                  Memory Layout: 1D array, d_asdist[nfit_idx] = sqrt(min_dist²)
-//                  Euclidean distances to nearest reference points
-//     d_asrpts_idx:  (N_nds,) int* - Final reference point indices
-//                  Memory Layout: 1D array, d_asrpts_idx[nfit_idx] = argmin_idx
-//                  Index of nearest reference point for each individual
 // ======================================================================================================================= //
+// Reduces tile maxima to the closest reference and converts its cosine to an angle in radians.
 __global__ void association_phase2_kernel(
-    const float* __restrict__ d_assoc_blkx_min,   // input: (N_btr, N_nds) - partial min distances²
-    const int*   __restrict__ d_assoc_blkx_amin,  // input: (N_btr, N_nds) - partial argmin indices
-    float* __restrict__ d_asdist,                 // output: (N_nds,) - final distances
-    int*   __restrict__ d_asrpts_idx,             // output: (N_nds,) - final reference point indices
-    int N_nds,
-    int N_btr
+    const float* __restrict__ d_assoc_blkx_min,  // input: (N_btr, N_nds) - device partial maximum cosine; N_btr = ceil(N_ref / 256)
+    const int* __restrict__ d_assoc_blkx_amin,   // input: (N_btr, N_nds) - device reference index attaining the partial maximum cosine; N_btr = ceil(N_ref / 256)
+    float* __restrict__ d_asdist,                // output: (N_nds,) - device angle to the associated reference direction, in radians
+    int* __restrict__ d_asrpts_idx,              // output: (N_nds,) - final reference point indices
+    int N_nds,                                   // input: scalar - combined prior-front and cutoff-front candidate count
+    int N_btr                                    // input: scalar - number of reference tiles in the partial reduction arrays
 ) {
-    // Thread index mapping (one thread per individual)
     const int tidx = blockIdx.x * blockDim.x + threadIdx.x;
     if (tidx >= N_nds) return;
-    
-    // Local accumulators for minimum tracking
-    float local_min  = CUDART_INF_F;  // Best distance² found so far
-    int   local_amin = -1;            // Best reference point index found so far
-    
+
+    // Initialize for maximum finding (max cosine = min angle)
+    float local_max  = -CUDART_INF_F;
+    int   local_amax = -1;
+
     // ============================================================================
-    // STAGE 1: Scan all Y-blocks to find global minimum
+    // STAGE 1: Scan all Y-blocks to find global maximum cosine
     // ============================================================================
-    // Each thread independently scans all N_btr partial results for its row
-    // Scan order is deterministic (0 → N_btr-1), ensuring reproducible tie-breaking
-    for (int blk_x_idx = 0; blk_x_idx < N_btr; blk_x_idx++) {
-        // Compute linear index for 2D array access
-        long long offset = (long long)blk_x_idx * (long long)N_nds + (long long)tidx;
-        
-        // Load partial results from Phase 1
-        float dist = d_assoc_blkx_min[offset];
-        int   aidx = d_assoc_blkx_amin[offset];
-        
+    for (int blk_y_idx = 0; blk_y_idx < N_btr; blk_y_idx++) {
+        long long offset = (long long)blk_y_idx * (long long)N_nds + (long long)tidx;
+
+        float cos_val = d_assoc_blkx_min[offset];
+        int   aidx    = d_assoc_blkx_amin[offset];
+
         // ========================================================================
-        // Update local minimum with deterministic tie-breaking
+        // Update local maximum with deterministic tie-breaking
+        // Tie-breaking: equal cosine → smaller index wins
         // ========================================================================
-        // Tie-breaking rule: when distances are equal, smaller index wins
-        // This is consistent with Phase 1 kernel for end-to-end determinism
-        // Condition breakdown:
-        //   - dist < local_min: strictly better distance found
-        //   - dist == local_min && aidx >= 0 && aidx < local_amin: equal distance, smaller valid index
-        if (dist < local_min || (dist == local_min && aidx >= 0 && aidx < local_amin)) {
-            local_min = dist;
-            local_amin = aidx;
+        if (cos_val > local_max || (cos_val == local_max && aidx >= 0 && aidx < local_amax)) {
+            local_max  = cos_val;
+            local_amax = aidx;
         }
     }
-    
+
     // ============================================================================
-    // STAGE 2: Apply sqrt and write final results
+    // STAGE 2: Convert to angle and write final results
     // ============================================================================
-    // OUTPUT: Convert distance² to distance and write to global memory
-    // Apply sqrt only once at final stage for efficiency
-    d_asdist[tidx]     = (local_min != CUDART_INF_F) ? sqrtf(local_min) : CUDART_INF_F;
-    d_asrpts_idx[tidx] = local_amin;
+    // Convert cosine to angle (radians) to maintain "smaller = better" semantic
+    // Clamp to [0, 1] to handle numerical precision issues before acos
+    if (local_max > -CUDART_INF_F) {
+        // Clamp cosine to valid range [0, 1] for numerical stability
+        // In non-negative orthant, cos(θ) should be in [0, 1]
+        float clamped_cos = fminf(fmaxf(local_max, 0.f), 1.f);
+        d_asdist[tidx] = acosf(clamped_cos);  // Output angle in radians
+    } else {
+        d_asdist[tidx] = CUDART_INF_F;  // Invalid: set to infinity
+    }
+
+    d_asrpts_idx[tidx] = local_amax;
 }
 
 // ================================================================================================= //
 // LAUNCHER: Association Phase 2 Kernel Launcher
 // ================================================================================================= //
-// PURPOSE:
-//   Configure and launch association_phase2_kernel to perform final reduction
-//   across Y-blocks and produce the final association results. This launcher
-//   handles grid configuration and kernel invocation for the reduction stage.
-//
-// ALGORITHM SUMMARY:
-//   Phase 2 completes the two-stage reduction pattern:
-//   - Phase 1: Parallel distance computation with local reduction per Y-block
-//   - Phase 2: Global reduction across Y-blocks to find true minimum
-//
-// GRID CONFIGURATION:
-//   Block size: BTR = WPB * TR = 8 * 32 = 256 threads
-//               Fixed block size for optimal occupancy
-//   Grid size:  ceil(N_nds / BTR) blocks
-//               One thread per individual (fitness vector)
-//
-// DESIGN RATIONALE:
-//   The block size (256) is chosen to:
-//   - Maximize SM occupancy
-//   - Avoid register pressure
-//   - Enable efficient global memory coalescing
-//   - Match Phase 1 tile dimensions for load balancing
-//
-// PARAMETERS:
-//   INPUT:
-//     d_assoc_blkx_min:  (N_btr, N_nds) float* - Partial min squared distances from Phase 1
-//                  Row-major layout with N_btr rows (one per Y-block)
-//     d_assoc_blkx_amin: (N_btr, N_nds) int* - Partial argmin indices from Phase 1
-//                  Corresponding reference point indices for partial results
-//     N_nds:       int - Number of individuals (determines output array size)
-//     N_ref:       int - Number of reference points (used to compute N_btr)
-//   OUTPUT:
-//     d_asdist:    (N_nds,) float* - Final association distances
-//                  Euclidean distances to nearest reference points
-//     d_asrpts_idx:  (N_nds,) int* - Final reference point indices
-//                  Index of nearest reference point for each individual
-// ================================================================================================= //
+// Launches the final cosine reduction and angular-distance conversion.
 void launch_assoc_phase2_kernel(
-    float* d_assoc_blkx_min,      // input: (N_btr, N_nds) - partial min
-    int*   d_assoc_blkx_amin,     // input: (N_btr, N_nds) - partial argmin
-    float* d_asdist,              // output: (N_nds,) - final distances
-    int*   d_asrpts_idx,          // output: (N_nds,) - final ref point indices
-    int    N_nds,
-    int    N_ref,
-    cudaStream_t exec_stream      // input:  cudaStream_t - CUDA execution stream
+    float* d_assoc_blkx_min,  // input: (N_btr, N_nds) - device partial maximum cosine; N_btr = ceil(N_ref / 256)
+    int* d_assoc_blkx_amin,   // input: (N_btr, N_nds) - device reference index attaining the partial maximum cosine; N_btr = ceil(N_ref / 256)
+    float* d_asdist,          // output: (N_nds,) - device angle to the associated reference direction, in radians
+    int* d_asrpts_idx,        // output: (N_nds,) - final ref point indices
+    int N_nds,                // input: scalar - combined prior-front and cutoff-front candidate count
+    int N_ref,                // input: scalar - number of reference directions
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
 ){
-    // Kernel configuration constants
-    constexpr int WPB_ASSOC = 8;                                 // Warps per block
-    constexpr int BLK_SIZE  = WPB_ASSOC * WS;                    // Block tile size (256)
-    // Compute number of Y-blocks from Phase 1
-    const int N_btr         = (N_ref + BLK_SIZE - 1) / BLK_SIZE; // Number of blocks along N_ref dimension
-    // Grid dimension
-    const int N_btf         = (N_nds + BLK_SIZE - 1) / BLK_SIZE; // Number of blocks needed
-    
-    // Launch kernel
+    constexpr int WPB_ASSOC = 8;
+    constexpr int BLK_SIZE  = WPB_ASSOC * WS;
+    const int N_btr         = (N_ref + BLK_SIZE - 1) / BLK_SIZE;
+    const int N_btf         = (N_nds + BLK_SIZE - 1) / BLK_SIZE;
+
     association_phase2_kernel<<<N_btf, BLK_SIZE, 0, exec_stream>>>
                         (d_assoc_blkx_min, d_assoc_blkx_amin, d_asdist, d_asrpts_idx, N_nds, N_btr);
     CUDA_CHECK(cudaGetLastError());
 }
 
 // ==============================================================================================
-// MAIN FUNCTION: Execute Complete Association Pipeline
+// MAIN FUNCTION: Execute Complete Angle-Based Association Pipeline
 // ==============================================================================================
 // PURPOSE:
-//   Orchestrate the complete association process between normalized fitness vectors
-//   and reference points. This function coordinates a two-stage GPU pipeline that
-//   efficiently computes perpendicular distances and finds nearest reference points.
+//   Orchestrate the complete angle-based association process between normalized
+//   fitness vectors and L2-normalized reference points. Implements the I-NSGA-III
+//   angle-based association strategy from Eq. (17) of the Wu et al. paper.
 //
 // ALGORITHM OVERVIEW:
-//   Given normalized fitness vectors F (N_nds × M) and reference points R (N_ref × M):
-//   
-//   Stage 1 - Phase 1 Kernel: Parallel Distance Computation & Partial Reduction
+//   Given intercept-normalized fitness vectors F (N_nds × M) and
+//   L2-normalized reference points W (N_ref × M) where ||W[j]|| = 1:
+//
+//   Stage 1 - Phase 1 Kernel: Parallel Cosine Computation & Partial Reduction
 //     For each (i, j) pair where i ∈ [0, N_nds) and j ∈ [0, N_ref):
-//       1. Compute dot product: F[i] · R[j]
-//       2. Compute perpendicular distance² using numerically stable residual formula:
-//          dist² = Σ(F[i][m] - dot × R[j][m])²
-//       3. Perform local argmin reduction within Y-blocks with deterministic tie-breaking
-//       4. Output partial results: (min_dist², argmin_idx) per Y-block
-//   
+//       1. Compute ||F[i]|| once per fitness vector
+//       2. Compute dot product: F[i] · W[j]
+//       3. Compute cosine: cos(θ) = dot / ||F[i]||  (since ||W[j]|| = 1)
+//       4. Perform local argmax reduction within Y-blocks
+//       5. Output partial results: (max_cos, argmax_idx) per Y-block
+//
 //   Stage 2 - Phase 2 Kernel: Global Reduction
 //     For each individual i ∈ [0, N_nds):
 //       1. Collect all N_btr partial results from Phase 1
-//       2. Find global minimum with deterministic tie-breaking: argmin_j(dist²[i,j])
-//       3. Convert to Euclidean distance: dist[i] = sqrt(min_dist²)
-//       4. Output final results: (dist[i], argmin_idx[i])
+//       2. Find global maximum: argmax_j(cos(θ[i,j])) = argmin_j(θ[i,j])
+//       3. Convert to angle: θ = acos(max_cos)
+//       4. Output final results: (angle[i], argmax_idx[i])
 //
-// MEMORY LAYOUT DESIGN:
-//   All matrices use column-major (transposed) format to enable perfect coalescing:
-//   - d_ndsfv[m * N_nds + i]: Fitness vector F[i] dimension m
-//   - d_nrps[m * N_ref + j]: Reference point R[j] dimension m
-//   This layout ensures consecutive threads access consecutive memory locations.
+// OUTPUT SEMANTIC COMPATIBILITY:
+//   d_asdist outputs ANGLE (radians) instead of cosine to maintain
+//   "smaller value = better association" semantic, compatible with
+//   perpendicular distance version for downstream niche counting.
 //
-// TWO-STAGE REDUCTION RATIONALE:
-//   Direct single-kernel approach requires global atomics (slow)
-//   Two-stage approach enables:
-//   - Lock-free parallel processing in Phase 1
-//   - Embarrassingly parallel reduction in Phase 2
-//   - Optimal memory access patterns throughout
-//   - Scalability to large N_ref values
-//
-// PARAMETERS:
-//   INPUT:
-//     d_ndsfv: (M, N_nds) float* - Normalized fitness vectors (transposed)
-//                   Memory Layout: Column-major, d_ndsfv[m * N_nds + idx]
-//                   Normalization: ||F[i]|| = 1 for all i
-//     d_nrps: (M, N_ref) float* - Normalized reference points (transposed)
-//                   Memory Layout: Column-major, d_nrps[m * N_ref + idx]
-//                   Normalization: ||R[j]|| = 1 for all j
-//     N_nds:        int - Number of non-dominated individuals (fitness vectors)
-//     M:            int - Number of objectives (vector dimensions)
-//     N_ref:        int - Number of reference points
-//     enable_h_save: bool - Flag for saving debug output (reserved for future use)
-//     print_time:   bool - Flag for timing measurements (reserved for future use)
-//   
-//   INTERNAL BUFFERS:
-//     d_assoc_blkx_min:   (N_btr, N_nds) float* - Partial minimum squared distances from Phase 1
-//                   Allocated externally, must have size: N_btr * N_nds * sizeof(float)
-//                   where N_btr = ceil(N_ref / (WPB * TR))
-//     d_assoc_blkx_amin:  (N_btr, N_nds) int* - Partial argmin indices from Phase 1
-//                   Allocated externally, must have size: N_btr * N_nds * sizeof(int)
-//   
-//   OUTPUT:
-//     d_asdist:     (N_nds,) float* - Final association distances
-//                   Memory Layout: 1D array, d_asdist[i] = min_j(dist(F[i], R[j]))
-//                   Euclidean distance from each fitness vector to nearest reference point
-//     d_asrpts_idx:   (N_nds,) int* - Associated reference point indices
-//                   Memory Layout: 1D array, d_asrpts_idx[i] = argmin_j(dist(F[i], R[j]))
-//                   Index of nearest reference point for each fitness vector
-//
-// PERFORMANCE CHARACTERISTICS:
-//   Computational Complexity: O(N_nds * N_ref * M)
-//   Memory Bandwidth: O(N_nds * M + N_ref * M + N_nds * N_btr)
-//   Parallelism: Exploits both N_nds and N_ref dimensions
 // ==============================================================================================
+// Associates each normalized fitness vector with the reference direction of maximum cosine.
 void execute_association(
-    float* d_ndsfv,              // input:  (M, N_nds)     - normalized fitness (transposed)
-    float* d_nrps,               // input:  (M, N_ref)     - normalized ref points (transposed)
-    float* d_assoc_blkx_min,     // buffer: (N_btr, N_nds) - partial min buffer
-    int*   d_assoc_blkx_amin,    // buffer: (N_btr, N_nds) - partial argmin buffer
-    float* d_asdist,             // output: (N_nds,)       - final distances
-    int*   d_asrpts_idx,         // output: (N_nds,)       - final ref point indices
-    int    N_ref,                // number of reference points
-    int    M,                    // number of objectives
-    int    N_nds,                // number of non-dominated individuals
-    cudaStream_t exec_stream     // input:  cudaStream_t - CUDA execution stream
+    float* d_ndsfv,           // input: (M, N_nds) - intercept-normalized fitness (transposed)
+    float* d_nrps,            // input: (M, N_ref) - L2-normalized ref points (transposed)
+    float* d_assoc_blkx_min,  // buffer: (N_btr, N_nds) - device partial maximum cosine; N_btr = ceil(N_ref / 256)
+    int* d_assoc_blkx_amin,   // buffer: (N_btr, N_nds) - device reference index attaining the partial maximum cosine; N_btr = ceil(N_ref / 256)
+    float* d_asdist,          // output: (N_nds,) - device angle to the associated reference direction, in radians
+    int* d_asrpts_idx,        // output: (N_nds,) - final ref point indices
+    int N_ref,                // input: scalar - number of reference points
+    int M,                    // input: scalar - number of objectives
+    int N_nds,                // input: scalar - number of non-dominated individuals
+    cudaStream_t exec_stream  // input: scalar - CUDA stream ordering all queued work
 )
-{   
+{
     // ============================================================================
-    // STAGE 1: Fused Association Phase 1 - Distance Computation & Partial Reduction
+    // STAGE 1: Angle-Based Association Phase 1 - Cosine Computation & Partial Reduction
     // ============================================================================
-    launch_assoc_phase1_kernel(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin, N_nds, N_ref, M, exec_stream);
-    // ============================================================================
-    // STAGE 2: Association Phase 2 - Final Reduction
-    // ============================================================================
-    launch_assoc_phase2_kernel(d_assoc_blkx_min, d_assoc_blkx_amin, d_asdist, d_asrpts_idx, N_nds, N_ref, exec_stream);
+    launch_assoc_phase1_kernel(d_ndsfv, d_nrps, d_assoc_blkx_min, d_assoc_blkx_amin,
+                               N_nds, N_ref, M, exec_stream);
 
+    // ============================================================================
+    // STAGE 2: Association Phase 2 - Final Reduction (outputs angle in radians)
+    // ============================================================================
+    launch_assoc_phase2_kernel(d_assoc_blkx_min, d_assoc_blkx_amin,
+                               d_asdist, d_asrpts_idx, N_nds, N_ref, exec_stream);
+}
+
+namespace {
+// Nearby queries touch overlapping strips of the reference grid. Group them
+// by their first two simplex coordinates before scoring large populations.
+// The bins only schedule work. Neither the radius nor the score uses them.
+constexpr int grid_bins = 256 * 256;
+
+__global__ void count_grid_queries(const float* fv, int n, int* counts, int* bins, int* offsets,
+                                   const int* active_parents) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n || (active_parents && i < n / 2 && i >= *active_parents)) return;
+    const float x = fv[i], y = fv[n + i], z = fv[size_t(2) * n + i];
+    const float scale = __frcp_rn((x + y) + z);
+    // Saturation maps NaNs to zero. Invalid queries still use the exhaustive
+    // path below, irrespective of which bin they happen to land in.
+    const int a = min(255, int(256.f * __saturatef(x * scale)));
+    const int b = min(255, int(256.f * __saturatef(y * scale)));
+    const int bin = 256 * a + b;
+    bins[i] = bin;
+    offsets[i] = atomicAdd(counts + bin, 1);
+}
+
+__global__ void scatter_grid_queries(const int* starts, const int* bins, const int* offsets,
+                                     int* order, int n, const int* active_parents) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    // Dead parents have identical sentinel fitness. Appending them directly
+    // avoids contending on a single histogram entry for millions of rows.
+    if (active_parents && i < n / 2 && i >= *active_parents) order[n / 2 + i] = i;
+    else order[starts[bins[i]] + offsets[i]] = i;
+}
+
+__global__ void invalidate_parents(float* angles, int* indices, int n, int count, const int* active) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n / 2 && i >= *active) { angles[i] = 0.f; indices[i] = count; }
+}
+
+// The near-axis and equal-score cases are sensitive to a change in FMA
+// order. Recompute the same dot product as the exhaustive implementation.
+template<bool Grid, bool Adapted = false>
+__global__ void associate_streamed(const float* __restrict__ fv, const float* __restrict__ refs,
+                                   float* angles, int* indices, int count, int m, int n, int h,
+                                   const int* __restrict__ order, const float4* inverse_scale,
+                                   const int* active_parents) {
+    const int query = blockIdx.x * (blockDim.x / WS) + threadIdx.x / WS;
+    if (query >= n) return;
+    const int i = Grid && order ? order[query] : query;
+    const int lane = threadIdx.x % WS;
+    if constexpr (Adapted) {
+        if (active_parents && i < n / 2 && i >= *active_parents) {
+            if (!lane) { indices[i] = count; angles[i] = 0.f; }
+            return;
+        }
+    }
+    const int dimensions = Grid ? 3 : m;
+    float norm = 0.f;
+    for (int k = 0; k < dimensions; ++k) {
+        float q = fv[size_t(k) * n + i];
+        norm = fmaf(q, q, norm);
+    }
+    const float inv = rsqrtf(norm + 1.e-12f);
+    float best = -CUDART_INF_F;
+    int id = -1;
+    auto visit = [&](int r, float dot) {
+        float score = dot * inv;
+        if (score > best || (score == best && r < id)) { best = score; id = r; }
+    };
+    bool exhaustive = true;
+    if constexpr (Grid) {
+        const float x = fv[i], y = fv[n + i], z = fv[size_t(2) * n + i];
+        const float major = fmaxf(x, fmaxf(y, z));
+        if (x == 0 && y == 0 && z == 0) {
+            if (!lane) { indices[i] = 0; angles[i] = acosf(0.f); }
+            return;
+        }
+        const float4 axis = Adapted && inverse_scale ? *inverse_scale : make_float4(1.f, 1.f, 1.f, 1.f);
+        if (x >= 0 && y >= 0 && z >= 0 && major >= 1.e-12f && major <= 1.e15f &&
+            axis.w >= 1.f && axis.w <= 1.e5f) {
+            exhaustive = false;
+            // Round h*p to the nearest vertex of its unit equilateral
+            // lattice triangle (side sqrt(2)). The distance is <= sqrt(2/3).
+            // Both simplex norms are >= 1/sqrt(3), so the unit directions
+            // differ by <= sqrt(2)/h. Rounding coord/h perturbs a unit
+            // direction by <= 1.01 eps, eps = 2^-24.
+            //
+            // Relative to that perturbed direction, the three rounded
+            // squares/adds cost < 3.01 eps in norm^2, sqrt and its rounding
+            // give <= 2.51 eps in norm. The reference divide, three FMAs
+            // and score multiply give < 7.52 eps in total after factoring
+            // out the common ||q||*inv. Thus a winner's chord times h is
+            // <= sqrt((sqrt(2)+d)^2 + 4*7.52*eps*h^2) + d,
+            // d = 1.01*eps*h. The expression below rounds this up for
+            // h <= 65534 (a complete grid fits in a signed int).
+            //
+            // Write u=q/||q|| and v for a candidate's unit direction.
+            // |p_j-v_j/sum(v)| <= ||e_j-p_j*1|| * ||u-v|| / sum(v),
+            // with sum(v) >= max(1, sum(u)-sqrt(3)*||u-v||).
+            // Reserve 1/16 step for FP32 interval arithmetic. Even five
+            // eps of center error cost < 0.020 steps at the largest h.
+            // An adapted grid scales a simplex vertex by S before unit
+            // normalization. Round the inverse image p=Bq/sum(Bq), where
+            // B=min(S) S^-1. Scaling increases the chord bound by at most
+            // cond(S). For a winning direction v the denominator sum(Bv)
+            // is at least 1/cond(S), and ||B(e_j-p_j*1)|| <= ||e_j-p_j*1||.
+            // Allow 16 eps per score for both normalizations, axis scaling,
+            // inverse sqrt, dot and multiply. Keep the original bound when
+            // there has been no adaptation. Irregular grids scan all IDs.
+            const float total = (x * axis.x + y * axis.y) + z * axis.z;
+            const float inv_total = __frcp_rn(total);
+            float chord_h = Adapted && inverse_scale
+                ? sqrtf(2.05f * axis.w * axis.w + 4.e-6f * float(h) * float(h))
+                : sqrtf(2.05f + 1.84e-6f * float(h) * float(h));
+            // For a stretched grid, a global condition-number bound can
+            // cover nearly every direction. Any actual lattice vertex is a
+            // witness: no winner can be farther from the unit query than
+            // this vertex, apart from the same FP32 score envelope used
+            // above. Probe the inverse image and its immediate neighbors.
+            const bool stretched = Adapted && axis.w > 2.f;
+            float3 weights = make_float3(1.f, 1.f, 1.f);
+            float gradient = 1.733f;
+            if (stretched) {
+                const int ai = __float2int_rd(float(h) * (x * axis.x * inv_total));
+                const int bi = __float2int_rd(float(h) * (y * axis.y * inv_total));
+                const int a = min(h, max(0, ai + (lane & 3) - 1));
+                const int b = min(h - a, max(0, bi + ((lane >> 2) & 3) - 1));
+                const int r = int(unsigned(a) * (2 * h + 3 - a) / 2) + b;
+                const float unit = rsqrtf(norm);
+                const float dx = x * unit - refs[r];
+                const float dy = y * unit - refs[size_t(count) + r];
+                const float dz = z * unit - refs[size_t(2) * count + r];
+                float d2 = fmaf(dx, dx, fmaf(dy, dy, dz * dz));
+                // Both half-warps visit the same 16 vertices.
+                #pragma unroll
+                for (int offset = 8; offset; offset >>= 1)
+                    d2 = fminf(d2, __shfl_xor_sync(0xffffffffu, d2, offset));
+                const float local = (sqrtf(d2 + 4.e-6f) + 3.e-6f) * h;
+                chord_h = fminf(chord_h, local);
+                weights = make_float3(axis.x * axis.x, axis.y * axis.y, axis.z * axis.z);
+                gradient = sqrtf(weights.x + weights.y + weights.z) * 1.00001f;
+            }
+            const float lower_sum = fmaxf(__frcp_rn(axis.w), total * rsqrtf(norm) - gradient * chord_h / h);
+            const float scale = chord_h / lower_sum;
+            auto interval = [&](float q, float own, float others) {
+                const float p = q * inv_total;
+                const float center = float(h) * p;
+                // Retain the diagonal entries of B in ||B(e_j - p_j 1)||
+                // instead of bounding them all by one. This expression is
+                // a sum of nonnegative terms even at an axis or a corner.
+                const float length2 = stretched
+                    ? fmaf(own, (1.f - p) * (1.f - p), others * p * p)
+                    : fmaf(p, 3.f * p - 2.f, 1.f);
+                const float reach = scale * sqrtf(length2) * (stretched ? 1.00002f : 1.f) + .0625f;
+                // Only the adapted grid needs a cap for large inverse scales.
+                const float radius = Adapted ? fminf(float(h), reach) : reach;
+                return make_int2(max(0, __float2int_ru(center - radius)), min(h, __float2int_rd(center + radius)));
+            };
+            const int2 xr = interval(x * axis.x, weights.x, weights.y + weights.z);
+            const int2 yr = interval(y * axis.y, weights.y, weights.x + weights.z);
+            const int2 zr = interval(z * axis.z, weights.z, weights.x + weights.y);
+            const int width = yr.y - yr.x + 1;
+            const float inv_width = __frcp_rn(float(width));
+            // The half-step keeps floor exact while k < 2^21. Very
+            // anisotropic ranges can require a larger rectangle.
+            #pragma unroll 4
+            for (int k = lane; k < (xr.y - xr.x + 1) * width; k += WS) {
+                const int row = Adapted && k >= (1 << 21) ? k / width : __float2int_rd((float(k) + .5f) * inv_width);
+                const int a = xr.x + row, b = yr.x + k - row * width;
+                if (h - a - b < zr.x || h - a - b > zr.y) continue;
+                const int r = int(unsigned(a) * (2 * h + 3 - a) / 2) + b;
+                float dot = fmaf(x, refs[r], 0.f);
+                dot = fmaf(y, refs[size_t(count) + r], dot);
+                dot = fmaf(z, refs[size_t(2) * count + r], dot);
+                // Each lane visits increasing IDs, so it keeps its first tie.
+                const float score = dot * inv;
+                if (score > best) { best = score; id = r; }
+            }
+#if __CUDA_ARCH__ >= 800
+            // Nonnegative FP32 scores sort as signed integers, with the
+            // initial -infinity below all of them.
+            const float maximum = __int_as_float(__reduce_max_sync(0xffffffffu, __float_as_int(best)));
+            id = __reduce_min_sync(0xffffffffu, best == maximum ? id : INT_MAX);
+            if (!lane) {
+                indices[i] = id;
+                angles[i] = acosf(fminf(fmaxf(maximum, 0.f), 1.f));
+            }
+            return;
+#endif
+        }
+    }
+    if (exhaustive) {
+        for (int r = lane; r < count; r += WS) {
+            float dot = 0.f;
+            for (int k = 0; k < dimensions; ++k)
+                dot = fmaf(fv[size_t(k) * n + i], refs[size_t(k) * count + r], dot);
+            visit(r, dot);
+        }
+    }
+    for (int delta = WS / 2; delta; delta /= 2) {
+        const float other = __shfl_down_sync(0xffffffffu, best, delta);
+        const int index = __shfl_down_sync(0xffffffffu, id, delta);
+        if (other > best || (other == best && index >= 0 && index < id)) {
+            best = other;
+            id = index;
+        }
+    }
+    if (!lane) {
+        indices[i] = id;
+        angles[i] = best > -CUDART_INF_F ? acosf(fminf(fmaxf(best, 0.f), 1.f)) : CUDART_INF_F;
+    }
+}
+}  // namespace
+
+void execute_large_association(float* fv, float* refs, float* angles, int* indices,
+                               int count, int m, int n, int h, cudaMemPool_t pool, cudaStream_t stream,
+                               const float4* inverse_scale, const int* active_parents, int* workspace) {
+    const int tiles = (count + 255) / 256;
+    if (m != 3 || h <= 0 || h >= (1 << 24) || (h + 1LL) * (h + 2LL) / 2 != count) h = 0;
+    if (h || tiles > 65535) {
+        int* order = nullptr;
+        if (h >= 2048 && n >= (1 << 20)) {
+            // Both output arrays are dead until scoring. Reuse them for
+            // query placement, and the permutation buffer for scan scratch.
+            int* bins = indices;
+            int* offsets = reinterpret_cast<int*>(angles);
+            int* counts;
+            CUDA_CHECK(cudaMallocFromPoolAsync(&counts, grid_bins * sizeof(int), pool, stream));
+            CUDA_CHECK(cudaMemsetAsync(counts, 0, grid_bins * sizeof(int), stream));
+            count_grid_queries<<<(n + 255) / 256, 256, 0, stream>>>(fv, n, counts, bins, offsets, active_parents);
+            CUDA_CHECK(cudaGetLastError());
+            size_t bytes = 0;
+            CUDA_CHECK(cub::DeviceScan::ExclusiveSum(nullptr, bytes, counts, counts, grid_bins, stream));
+            if (workspace && bytes <= size_t(n) * sizeof(int)) order = workspace;
+            else CUDA_CHECK(cudaMallocFromPoolAsync(&order, std::max(bytes, size_t(n) * sizeof(int)), pool, stream));
+            CUDA_CHECK(cub::DeviceScan::ExclusiveSum(order, bytes, counts, counts, grid_bins, stream));
+            scatter_grid_queries<<<(n + 255) / 256, 256, 0, stream>>>(counts, bins, offsets, order, n, active_parents);
+            CUDA_CHECK(cudaGetLastError());
+            CUDA_CHECK(cudaFreeAsync(counts, stream));
+        }
+        const auto run = h ? (inverse_scale || active_parents ? associate_streamed<true, true> : associate_streamed<true>)
+                           : (active_parents ? associate_streamed<false, true> : associate_streamed<false>);
+        run<<<(n + 7) / 8, 256, 0, stream>>>(fv, refs, angles, indices, count, m, n, h, order, inverse_scale, active_parents);
+        CUDA_CHECK(cudaGetLastError());
+        if (order && order != workspace) CUDA_CHECK(cudaFreeAsync(order, stream));
+        return;
+    }
+
+    // Reuse the exact tiled scorer in bounded strips of rows. Limit the
+    // two partial-reduction buffers together to 32 MiB, independent of n.
+    const int rows = std::min(n, std::min(4096, (1 << 22) / tiles));
+    float *slab, *scores;
+    int* winners;
+    CUDA_CHECK(cudaMallocFromPoolAsync(&slab, size_t(m) * rows * sizeof(float), pool, stream));
+    CUDA_CHECK(cudaMallocFromPoolAsync(&scores, size_t(tiles) * rows * sizeof(float), pool, stream));
+    CUDA_CHECK(cudaMallocFromPoolAsync(&winners, size_t(tiles) * rows * sizeof(int), pool, stream));
+    for (int first = 0; first < n; first += rows) {
+        int length = std::min(rows, n - first);
+        CUDA_CHECK(cudaMemcpy2DAsync(slab, length * sizeof(float), fv + first, n * sizeof(float),
+                                    length * sizeof(float), m, cudaMemcpyDeviceToDevice, stream));
+        execute_association(slab, refs, scores, winners, angles + first, indices + first,
+                            count, m, length, stream);
+    }
+    if (active_parents) {
+        invalidate_parents<<<(n / 2 + 255) / 256, 256, 0, stream>>>(angles, indices, n, count, active_parents);
+        CUDA_CHECK(cudaGetLastError());
+    }
+    CUDA_CHECK(cudaFreeAsync(winners, stream));
+    CUDA_CHECK(cudaFreeAsync(scores, stream));
+    CUDA_CHECK(cudaFreeAsync(slab, stream));
 }

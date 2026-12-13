@@ -8,6 +8,26 @@
 
 namespace cuda_moea {
 
+namespace detail {
+
+// Stream-ordered ownership for the opaque reference index. Custom providers
+// that only expose vectors automatically use the exhaustive fallback.
+class ReferenceCells {
+public:
+    ReferenceCells() = default;
+    ~ReferenceCells();
+    ReferenceCells(const ReferenceCells&) = delete;
+    ReferenceCells& operator=(const ReferenceCells&) = delete;
+    void create(const float* refs, int count, int objectives, CudaContext& cuda);
+    void rebuild(const float* refs, int count, int objectives, cudaStream_t stream);
+    const int* data() const noexcept { return cells_; }
+private:
+    int* cells_ = nullptr;
+    cudaStream_t stream_ = nullptr;
+};
+
+} // namespace detail
+
 class IReferenceDirectionProvider {
 public:
     virtual ~IReferenceDirectionProvider() = default;
@@ -42,6 +62,8 @@ public:
 
 private:
     DasDennisConfig config_;
+    detail::ReferenceCells cells_;
+    int simplex_h_ = 0;
     DeviceBuffer<float> directions_;
     int objective_count_ = 0;
     int count_ = 0;
@@ -68,6 +90,10 @@ public:
 
 private:
     AdaptiveDirectionConfig config_;
+    detail::ReferenceCells cells_;
+    int simplex_h_ = 0;
+    bool adapted_ = false;
+    DeviceBuffer<float4> inverse_scale_;
     DeviceBuffer<float> directions_;
     DeviceBuffer<float> initial_directions_;
     DeviceBuffer<float> zmin_;

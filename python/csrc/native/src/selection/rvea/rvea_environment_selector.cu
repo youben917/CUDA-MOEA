@@ -2,25 +2,21 @@
 
 #include <stdexcept>
 
+#include "selection/association_workspace.cuh"
+#include "cuda_moea/core/cuda/cuda_utils.cuh"
+
 #include "cuda_moea/selection/rvea/kernels/angle_penalized_distance.cuh"
 #include "cuda_moea/selection/rvea/kernels/elitism_selection.cuh"
 #include "cuda_moea/selection/rvea/kernels/objective_translation.cuh"
 #include "cuda_moea/selection/rvea/kernels/rvea_population_update.cuh"
-#include "cuda_moea/selection/rvea/kernels/front_zero.cuh"
+#include "cuda_moea/selection/nsga3/kernels/association.cuh"
+#include "cuda_moea/selection/nsga3/kernels/non_dominated_sort.cuh"
 #include "cuda_moea/selection/rvea/kernels/reference_partition.cuh"
 #include "cuda_moea/problem/dtlz/population_adapter.cuh"
 #include "cuda_moea/core/context_access.cuh"
 
 namespace cuda_moea {
 namespace {
-
-PopData make_pop(ConstPopulationView view)
-{
-    PopData pop(view.size, view.dimension);
-    pop.d_pop = const_cast<float*>(view.variables);
-    pop.d_bound = const_cast<float*>(view.bounds);
-    return pop;
-}
 
 PopData make_pop(PopulationView view)
 {
@@ -42,7 +38,6 @@ struct RVEAEnvironmentSelector::Impl {
     int active = 0;
     int frontzero_count = 0;
 
-    DeviceBuffer<float> mixed_variables;
     DeviceBuffer<float> mixed_cv;
     DeviceBuffer<float> mixed_objectives;
     DeviceBuffer<float> translated_objectives;
@@ -64,8 +59,6 @@ struct RVEAEnvironmentSelector::Impl {
     DeviceBuffer<float> partition_block_max;
     DeviceBuffer<int> partition_block_argmax;
 
-    DeviceBuffer<std::uint32_t> frontzero_bitmask;
-    DeviceBuffer<int> frontzero_dominatee;
     DeviceBuffer<int> frontzero_indices;
 
     void allocate()
@@ -73,7 +66,6 @@ struct RVEAEnvironmentSelector::Impl {
         const int n = info.population_size;
         const int mixed_n = 2 * n;
         const int m = info.objective_count;
-        const int d = info.dimension;
         const auto refs = references->view();
         if (!refs.values || refs.count <= 0) {
             throw std::invalid_argument(
@@ -82,8 +74,6 @@ struct RVEAEnvironmentSelector::Impl {
 
         const auto pool = cuda->execution_pool();
         const auto stream = cuda->execution_stream();
-        mixed_variables.allocate(
-            static_cast<std::size_t>(mixed_n) * d, pool, stream);
         mixed_cv.allocate(mixed_n, pool, stream);
         mixed_objectives.allocate(
             static_cast<std::size_t>(m) * mixed_n, pool, stream);
@@ -105,20 +95,11 @@ struct RVEAEnvironmentSelector::Impl {
         winner_count.allocate(1, pool, stream);
         selected_indices.allocate(n, pool, stream);
 
-        const int block_rows = (refs.count + 255) / 256;
-        partition_block_max.allocate(
-            static_cast<std::size_t>(block_rows) * mixed_n,
-            pool,
-            stream);
-        partition_block_argmax.allocate(
-            static_cast<std::size_t>(block_rows) * mixed_n,
-            pool,
-            stream);
-
-        const int tiles = (n + WS - 1) / WS;
-        frontzero_bitmask.allocate(
-            static_cast<std::size_t>(n) * tiles, pool, stream);
-        frontzero_dominatee.allocate(n, pool, stream);
+        if (!refs.cells && !refs.simplex_h && !detail::batch_association(mixed_n, refs.count)) {
+            const auto elements = static_cast<std::size_t>((refs.count - 1) / 256 + 1) * mixed_n;
+            partition_block_max.allocate(elements, pool, stream);
+            partition_block_argmax.allocate(elements, pool, stream);
+        }
         frontzero_indices.allocate(n, pool, stream);
         active = n;
     }
@@ -141,10 +122,6 @@ void RVEAEnvironmentSelector::initialize(
     }
     if (!(impl_->config.alpha > 0.0f)) {
         throw std::invalid_argument("RVEA alpha must be positive");
-    }
-    if (info.objective_count > MAX_M) {
-        throw std::invalid_argument(
-            "The current RVEA CUDA backend supports at most MAX_M objectives");
     }
     impl_->info = info;
     impl_->references = references;
@@ -179,15 +156,12 @@ void RVEAEnvironmentSelector::select(
         throw std::logic_error("RVEA reference directions require gamma values");
     }
 
-    PopData parent_pop = make_pop(parents);
-    PopData offspring_pop = make_pop(offspring);
+    // Selection uses objective and constraint data only. Gather each surviving
+    // decision row directly from its source, without a 2*N by D concatenation.
     PopData mixed_pop(mixed_n, d);
-    mixed_pop.d_pop = impl_->mixed_variables.data();
-    mixed_pop.d_bound = const_cast<float*>(parents.bounds);
     PopData next_pop = make_pop(next);
 
     ctx.wait_evaluation_on_execution();
-    rvea::merge_pop(parent_pop, offspring_pop, mixed_pop, d, n, stream);
     rvea::merge_cv(
         parents.constraints,
         offspring.constraints,
@@ -210,20 +184,20 @@ void RVEAEnvironmentSelector::select(
         mixed_n,
         stream);
 
-    rvea::execute_partition(
-        impl_->translated_objectives.data(),
-        refs.values,
-        impl_->partition_block_max.data(),
-        impl_->partition_block_argmax.data(),
-        impl_->theta.data(),
-        impl_->reference_index.data(),
-        refs.count,
-        m,
-        mixed_n,
-        impl_->active,
-        n,
-        stream);
-
+    if (refs.cells || !impl_->partition_block_max.empty()) {
+        rvea::execute_partition(
+            impl_->translated_objectives.data(), refs.values,
+            impl_->partition_block_max.data(), impl_->partition_block_argmax.data(),
+            impl_->theta.data(), impl_->reference_index.data(),
+            refs.count, m, mixed_n, impl_->active, n, stream, refs.cells);
+    } else {
+        CUDA_CHECK(cudaMemcpyAsync(impl_->winner_count.data(), &impl_->active,
+                                   sizeof(int), cudaMemcpyHostToDevice, stream));
+        execute_large_association(
+            impl_->translated_objectives.data(), refs.values, impl_->theta.data(),
+            impl_->reference_index.data(), refs.count, m, mixed_n, refs.simplex_h, pool, stream,
+            refs.inverse_scale, impl_->winner_count.data(), reinterpret_cast<int*>(impl_->apd.data()));
+    }
     rvea::compute_apd(
         impl_->translated_objectives.data(),
         impl_->theta.data(),
@@ -241,6 +215,8 @@ void RVEAEnvironmentSelector::select(
         impl_->config.alpha,
         stream);
 
+    const int previous_active = impl_->active;
+    bool sorted = false;
     rvea::run_elitism_selection(
         impl_->reference_index.data(),
         impl_->mixed_cv.data(),
@@ -260,7 +236,8 @@ void RVEAEnvironmentSelector::select(
         refs.count,
         impl_->active,
         pool,
-        stream);
+        stream,
+        &sorted);
 
     rvea::update_iter_vars(
         mixed_pop,
@@ -274,14 +251,20 @@ void RVEAEnvironmentSelector::select(
         m,
         impl_->active,
         n,
-        stream);
+        stream,
+        parents.variables,
+        offspring.variables,
+        previous_active,
+        sorted);
 
-    parent_pop.d_pop = nullptr;
-    parent_pop.d_bound = nullptr;
-    offspring_pop.d_pop = nullptr;
-    offspring_pop.d_bound = nullptr;
-    mixed_pop.d_pop = nullptr;
-    mixed_pop.d_bound = nullptr;
+    // Python operators and snapshots identify inactive individuals by NaN
+    // decisions. The native runner only exposes the live prefix.
+    if (impl_->active < n) {
+        const auto first = static_cast<std::size_t>(impl_->active) * d;
+        const auto dead = static_cast<std::size_t>(n - impl_->active) * d;
+        CUDA_CHECK(cudaMemsetAsync(next.variables + first, 0xff, dead * sizeof(float), stream));
+    }
+
     next_pop.d_pop = nullptr;
     next_pop.d_bound = nullptr;
 }
@@ -309,18 +292,27 @@ void RVEAEnvironmentSelector::finalize(
     const GenerationContext&)
 {
     auto& ctx = *impl_->cuda;
-    rvea::extract_ndsort_frontzero(
-        population.constraints,
-        population.objectives,
-        impl_->frontzero_bitmask.data(),
-        impl_->frontzero_dominatee.data(),
-        impl_->frontzero_indices.data(),
-        impl_->frontzero_count,
-        impl_->active,
-        population.objective_count,
-        population.size,
-        ctx.execution_pool(),
-        ctx.execution_stream());
+    const int active = impl_->active;
+    if (active == 0) {
+        impl_->frontzero_count = 0;
+        return;
+    }
+    // Pack the live prefix into idle merge storage before ranking. The input
+    // has physical stride N even when only the first active rows are alive.
+    const auto stream = ctx.execution_stream();
+    const auto bytes = static_cast<std::size_t>(active) * sizeof(float);
+    const float* fv = population.objectives;
+    if (active != population.size) {
+        CUDA_CHECK(cudaMemcpy2DAsync(
+            impl_->mixed_objectives.data(), bytes, fv, population.size * sizeof(float),
+            bytes, population.objective_count, cudaMemcpyDeviceToDevice, stream));
+        fv = impl_->mixed_objectives.data();
+    }
+    impl_->frontzero_count = select_spatial_front_zero(
+        population.constraints, fv, impl_->reference_index.data(),
+        impl_->sort_index_ping.data(), impl_->winner_count.data(),
+        impl_->frontzero_indices.data(), population.objective_count, active,
+        ctx.execution_pool(), stream);
 }
 
 void RVEAEnvironmentSelector::reset()

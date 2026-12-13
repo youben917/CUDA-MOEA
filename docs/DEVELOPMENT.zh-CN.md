@@ -30,6 +30,10 @@ CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
 
 请按目标 GPU 修改 `89` 和 `8.9`。PyTorch、CUDA Toolkit 与宿主编译器必须 ABI 兼容。
 
+## 独立 CUDA 程序
+
+[种群扩展实验](../tests/benchmark/scaling/README.zh-CN.md)给出了无需 Python 的 CMake 编译命令、自适应网格穷举校验和 Philox 校验方法。Python 包内的 `cuda_moea/bin` 包含同一套 `cuda_nsga3` 和 `cuda_rvea` 程序，从相邻的 `../lib` 加载共享核心。SDK 更新后请重新编译自定义原生问题扩展。
+
 ## 检查与测试
 
 语法检查：
@@ -57,7 +61,7 @@ CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
   python -m pip wheel . --no-build-isolation --no-deps --wheel-dir dist
 ```
 
-wheel 包含 Python API、编译后的扩展、共享核心、SDK，以及显式指定的原生问题。
+wheel 包含 Python API、编译后的扩展、两个独立 CUDA 程序、共享核心、SDK，以及显式指定的原生问题。
 源码发布包通过 `MANIFEST.in` 收录扩展源码、文档、
 示例、测试、派生数据、图表和报告；构建产物、缓存与 `output/` 原始运行目录不会提交。
 
@@ -70,6 +74,8 @@ python -m build --sdist
 向注册仓库的上传仅通过该标签触发的工作流进行，请勿手动上传本地构建产物。
 
 ## 报告维护
+
+1.0.0 的[单卡扩展实验](../tests/benchmark/scaling/README.zh-CN.md)使用独立流程。核验完整的 168 组数据后，从 `output/summary.csv` 重新生成 SVG 图和配对数值表。下文适用于历史 A–D 实验。
 
 仓库保留用于复核报告的 CSV、图表和生成脚本。更新报告前应先阅读
 [`tests/benchmark/TEST_PLAN.zh-CN.md`](../tests/benchmark/TEST_PLAN.zh-CN.md)，保持 GPU、软件版本、

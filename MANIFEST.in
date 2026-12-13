@@ -1,8 +1,10 @@
-include CMakeLists.txt
+include CMakeLists.txt README.zh-CN.md
+graft assets
 recursive-include python/csrc *.cpp *.h *.cu *.cuh CMakeLists.txt
 recursive-include python/csrc *.cmake.in
 prune python/cuda_moea/sdk
 prune python/cuda_moea/lib
+prune python/cuda_moea/bin
 prune python/cuda_moea/native_problems
 graft docs
 graft examples

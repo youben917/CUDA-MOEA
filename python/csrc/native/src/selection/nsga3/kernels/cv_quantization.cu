@@ -5,17 +5,25 @@
 
 namespace {
 
-enum class CVQuantSpace : int { Linear = 0, Log = 1 };
+// Selects the monotone space used to quantize infeasible constraint violations.
+enum class CVQuantSpace : int {
+    Linear = 0, // scalar - uniformly spaced bins in clipped raw CV
+    Log = 1     // scalar - uniformly spaced bins after log1p scaling
+};
 
-template <CVQuantSpace SPACE>
+// Maps one constraint violation to zero for feasibility or an integer-valued bin in [1, B].
+// return: scalar - zero for a feasible value, otherwise a float-encoded bin in [1, B]
+template<
+    CVQuantSpace SPACE // input: scalar - linear or logarithmic CV quantization mapping
+>
 __device__ __forceinline__ float quantize_cv_impl(
-    float cv_raw,
-    float eps_feas,
-    float clip_upper,
-    float inv_clip_log,
-    float log_alpha,
-    float inv_clip_upper,
-    int   B
+    float cv_raw,          // input: scalar - raw constraint violation to classify and quantize
+    float eps_feas,        // input: scalar - feasibility tolerance; zero preserves strict FEASIBLE_CV equality
+    float clip_upper,      // input: scalar - positive finite upper clipping bound for infeasible CV
+    float inv_clip_log,    // input: scalar - reciprocal log1p(log_alpha * clip_upper) for logarithmic normalization
+    float log_alpha,       // input: scalar - nonnegative logarithmic scale; zero selects linear mapping
+    float inv_clip_upper,  // input: scalar - reciprocal clipping bound for linear normalization
+    int B                  // input: scalar - positive number of infeasible quantization bins
 )
 {
     const float cv_pos = fmaxf(cv_raw, 0.0f);
@@ -41,17 +49,20 @@ __device__ __forceinline__ float quantize_cv_impl(
     return __int_as_float(__float_as_int(__int2float_rn(bin)) & mask);
 }
 
-template <CVQuantSpace SPACE>
+// Quantizes device constraint violations with the selected linear or logarithmic mapping.
+template<
+    CVQuantSpace SPACE // input: scalar - linear or logarithmic CV quantization mapping
+>
 __global__ void cv_quantize_kernel(
-    const float* __restrict__ d_cv_raw,
-    float*       __restrict__ d_cv_quant,
-    const float eps_feas,
-    const float clip_upper,
-    const float inv_clip_log,
-    const float log_alpha,
-    const float inv_clip_upper,
-    const int   B,
-    const int   N
+    const float* __restrict__ d_cv_raw,  // input: (N,) - device raw constraint violations
+    float* __restrict__ d_cv_quant,      // output: (N,) - device zero-feasible or integer-bin constraint violations
+    const float eps_feas,                // input: scalar - feasibility tolerance; zero preserves strict FEASIBLE_CV equality
+    const float clip_upper,              // input: scalar - positive finite upper clipping bound for infeasible CV
+    const float inv_clip_log,            // input: scalar - reciprocal log1p(log_alpha * clip_upper) for logarithmic normalization
+    const float log_alpha,               // input: scalar - nonnegative logarithmic scale; zero selects linear mapping
+    const float inv_clip_upper,          // input: scalar - reciprocal clipping bound for linear normalization
+    const int B,                         // input: scalar - positive number of infeasible quantization bins
+    const int N                          // input: scalar - number of population columns
 )
 {
     const int idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -62,15 +73,16 @@ __global__ void cv_quantize_kernel(
 
 } // namespace
 
+// Selects linear or logarithmic CV quantization and launches it on the supplied stream.
 void nsga3::quantize_cv(
-    const float* d_cv_raw,
-    float*       d_cv_quant,
-    int          N,
-    float        eps_feas,
-    float        clip_upper,
-    float        log_alpha,
-    int          B,
-    cudaStream_t stream
+    const float* d_cv_raw,  // input: (N,) - device raw constraint violations
+    float* d_cv_quant,      // output: (N,) - device zero-feasible or integer-bin constraint violations
+    int N,                  // input: scalar - number of population columns
+    float eps_feas,         // input: scalar - feasibility tolerance; zero preserves strict FEASIBLE_CV equality
+    float clip_upper,       // input: scalar - positive finite upper clipping bound for infeasible CV
+    float log_alpha,        // input: scalar - nonnegative logarithmic scale; zero selects linear mapping
+    int B,                  // input: scalar - positive number of infeasible quantization bins
+    cudaStream_t stream     // input: scalar - CUDA stream ordering all queued work
 )
 {
     if (d_cv_raw == nullptr || d_cv_quant == nullptr || N <= 0 || B <= 0) return;
@@ -94,11 +106,13 @@ void nsga3::quantize_cv(
     CUDA_CHECK(cudaGetLastError());
 }
 
+// Checks finite bounds and a representable positive logarithmic normalization denominator.
+// return: scalar - true when all quantization parameters are valid
 bool nsga3::validate_cv_quant_params(
-    int   B,
-    float clip_upper,
-    float log_alpha,
-    float eps_feas
+    int B,             // input: scalar - positive number of infeasible quantization bins
+    float clip_upper,  // input: scalar - positive finite upper clipping bound for infeasible CV
+    float log_alpha,   // input: scalar - nonnegative logarithmic scale; zero selects linear mapping
+    float eps_feas     // input: scalar - feasibility tolerance; zero preserves strict FEASIBLE_CV equality
 )
 {
     if (B <= 0) return false;

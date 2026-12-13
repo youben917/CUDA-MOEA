@@ -1,10 +1,18 @@
 #pragma once
 
-#include "cuda_utils.cuh"
+#include "cuda_moea/core/cuda/cuda_utils.cuh"
 
 // swizzling version (without vectorized memory access)
+// Transposes a row-major matrix using a square XOR-swizzled shared-memory tile.
+// Requires blockDim=(WARP_SIZE_S, WARP_SIZE_S, 1), a power-of-two tile side,
+// and separate source/output allocations covering the complete matrices.
 template<typename T, const int WARP_SIZE_S>
-__global__ void mat_transpose_kernel(T *x, T *y, const int row, const int col) {
+__global__ void mat_transpose_kernel(
+    T *x,          // input: (row, col) - row-major device source matrix
+    T *y,          // output: (col, row) - row-major device transpose in a separate allocation
+    const int row, // input: scalar - source row count
+    const int col  // input: scalar - source column count
+) {
     __shared__ T tile[WARP_SIZE_S][WARP_SIZE_S];
 
     const int loc_x = threadIdx.x;
@@ -25,8 +33,14 @@ __global__ void mat_transpose_kernel(T *x, T *y, const int row, const int col) {
     }
 }
 
+// Enqueues an out-of-place row-major transpose; the caller must order subsequent reads.
 template<typename T>
-T* transpose_matrix(T* d_matrix, int num_rows, int num_cols) //(num_rows, num_cols) tp (num_cols, num_rows)
+// Uses the default stream and does not wait for transpose completion.
+T* transpose_matrix(
+    T* d_matrix,  // input: (num_rows, num_cols) - row-major device source matrix
+    int num_rows, // input: scalar - positive source row count
+    int num_cols  // input: scalar - positive source column count
+) // return: (num_cols, num_rows) - new device allocation; caller must cudaFree after use
 {
     size_t data_size = sizeof(T);
     T* d_matrix_trans = nullptr;
@@ -41,8 +55,15 @@ T* transpose_matrix(T* d_matrix, int num_rows, int num_cols) //(num_rows, num_co
 }
 
 // overload
+// Enqueues an out-of-place row-major transpose; the caller must order subsequent reads.
 template<typename T>
-void transpose_matrix(T* d_matrix, T* d_matrix_trans, int num_rows, int num_cols, cudaStream_t stream)
+void transpose_matrix(
+    T* d_matrix,        // input: (num_rows, num_cols) - row-major device source matrix
+    T* d_matrix_trans,  // output: (num_cols, num_rows) - separate caller-owned row-major device output
+    int num_rows,       // input: scalar - positive source row count
+    int num_cols,       // input: scalar - positive source column count
+    cudaStream_t stream // input: scalar - CUDA stream ordering this operation
+)
 {
     constexpr int BLK_SIZE_T = 16;
     dim3 block_trans(BLK_SIZE_T, BLK_SIZE_T);

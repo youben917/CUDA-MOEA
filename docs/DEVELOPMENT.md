@@ -47,6 +47,14 @@ Set both architecture values for the target GPU. `--no-build-isolation` is
 required by the documented path so the build uses PyTorch from the active
 environment.
 
+## Standalone runners
+
+Follow the [CMake instructions](../tests/benchmark/scaling/README.md) to
+build `cuda_nsga3`, `cuda_rvea` and the native GPU checks
+without Python. In a package build, the same two runners live under
+`cuda_moea/bin` alongside the SDK and load the shared core from `../lib`.
+Rebuild custom native problem plugins after changing the SDK.
+
 ## Normal validation loop
 
 Compile Python sources without importing the native extension:
@@ -65,9 +73,9 @@ For a narrower check, pass a module such as
 `tests.python.test_evaluation_metrics`. CUDA-specific tests in
 `tests/python/test_api.py` skip when CUDA is unavailable.
 
-The repository does not define formatter, linter, type-checker, or CI commands.
-Do not present ad hoc local tooling as a required project check without first
-establishing it in project configuration.
+The [release workflow](../.github/workflows/publish.yml) installs the built
+wheel before it runs the Python tests. Use a CUDA device locally to exercise
+the GPU-specific checks.
 
 ## Build a wheel
 
@@ -76,8 +84,8 @@ CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
   python -m pip wheel . --no-build-isolation --no-deps --wheel-dir dist
 ```
 
-The wheel contains the Python package, compiled extension, shared core, SDK,
-and any explicitly bundled native problems. The source
+The wheel contains the Python package, compiled extension, CUDA runners,
+shared core, SDK and any explicitly bundled native problems. The source
 manifest includes the native extension sources plus `docs/`, `examples/`, and
 `tests/`. Build outputs, caches, and raw benchmark `output/` directories should
 not be treated as source artifacts.
@@ -87,7 +95,7 @@ correct:
 
 ```bash
 python -m pip wheel . --no-build-isolation --no-deps --wheel-dir dist
-python -m zipfile -l dist/cuda_moea-0.2.0-*.whl
+python -m zipfile -l dist/cuda_moea-1.0.0-*.whl
 ```
 
 Build the source distribution the same way the release workflow
@@ -102,7 +110,11 @@ upload local builds by hand.
 
 ## Benchmark and report maintenance
 
-Read the [benchmark protocol](../tests/benchmark/TEST_PLAN.md) before updating
+For the 1.0.0 single-GPU figures, use the
+[population study](../tests/benchmark/scaling/README.md). Validate the full
+matrix before rendering the SVG files from `output/summary.csv`.
+
+For the historical A–D study, read the [benchmark protocol](../tests/benchmark/TEST_PLAN.md) before updating
 results. Keep the GPU, software versions, seeds, initial-population protocol,
 and experiment matrix fixed. The execution guide and validation commands are
 in [`tests/benchmark/README.md`](../tests/benchmark/README.md).
@@ -121,7 +133,7 @@ directory.
 
 ## Release preparation
 
-Use the [pre-release checklist](RELEASE_CHECKLIST.md). In particular, public
-release is blocked until a license and a publishing procedure are explicitly
-chosen. A security policy, contribution policy, compatibility promise, and
-support commitment should only be added when maintainers establish them.
+Use the [pre-release checklist](RELEASE_CHECKLIST.md). The
+[release workflow](../.github/workflows/publish.yml) checks the version,
+builds both archives and publishes on a version tag. A push to `main` alone
+does not publish a PyPI package.

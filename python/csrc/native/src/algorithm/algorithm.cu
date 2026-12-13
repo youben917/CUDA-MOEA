@@ -1,6 +1,6 @@
 #include "cuda_moea/algorithm.cuh"
 
-// #include <chrono>
+#include <climits>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -128,6 +128,17 @@ void EvolutionaryAlgorithm::initialize()
             "bound per decision variable");
     }
     validate_algorithm(impl_->config, problem_info);
+
+    // The composable crossover and mutation interfaces use int element
+    // counts. Reject overflow before creating populations or custom buffers.
+    const auto n = static_cast<long long>(impl_->config.population_size);
+    const auto m = static_cast<long long>(problem_info.objective_count);
+    if (n * problem_info.dimension > INT_MAX - 1024LL ||
+        2 * n * m > INT_MAX - 1024LL || m * m > INT_MAX - 1024LL) {
+        throw std::invalid_argument(
+            "Population exceeds the composable operator index range. "
+            "For large built-in benchmarks use the standalone DTLZ runners.");
+    }
 
     impl_->info = {
         impl_->name,

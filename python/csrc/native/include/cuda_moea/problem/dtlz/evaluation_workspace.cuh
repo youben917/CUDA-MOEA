@@ -5,6 +5,7 @@
 // ======================================================================================================================================================= //
 //                                              MOPType Enum - Standard Test Problems                                                                        //
 // ======================================================================================================================================================= //
+// Selects implemented unconstrained, constrained, and CSDP benchmark formulas.
 enum MOPType {
     DTLZ1          = 1,
     DTLZ2          = 2,
@@ -26,11 +27,23 @@ enum MOPType {
 // ======================================================================================================================================================= //
 //                                              MOPAuxData - Auxiliary Data for Standard Test Problems                                                        //
 // ======================================================================================================================================================= //
+// Owns an explicitly released transpose workspace; initialize problem and dimensions before evaluation.
+// No destructor releases device storage, and copies would alias it. Do not duplicate ownership.
 struct MOPAuxData {
-    MOPType mop_type;
-    int N, D, M;
-    float* d_fv_trans = nullptr;  ///< (N, M) transpose buffer allocated in fcal_pool
+    MOPType mop_type;  // scalar - problem selector supplied by the caller
+    int N, D, M;  // scalar - individuals, decision variables, objectives; allocation sets only N and M
+    float* d_fv_trans = nullptr;  // (N, M) - owned device individual-major objective workspace
 
-    void mallocfrompool(int _M, int _N, cudaMemPool_t pool, cudaStream_t stream);
-    void free(cudaStream_t stream);
+    // Store dimensions and optionally allocate the individual-major output (required by CSDP).
+    void mallocfrompool(
+        int _M,              // input: scalar - objective count stored by this object
+        int _N,              // input: scalar - individual count stored by this object
+        cudaMemPool_t pool,  // input: scalar - borrowed CUDA memory pool; storage is explicitly released with free
+        cudaStream_t stream, // input: scalar - stream ordering allocation
+        bool individual_major = true  // input: retain both layouts when requested by callers
+    );
+    // Queues release of owned device storage and clears its pointers; repeated calls are safe.
+    void free(
+        cudaStream_t stream  // input: scalar - CUDA stream ordering this operation; caller keeps buffers alive until completion
+    );
 };

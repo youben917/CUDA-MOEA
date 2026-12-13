@@ -5,724 +5,106 @@
 #include "cuda_moea/problem/dtlz/dtlz_kernels.cuh"
 #include "cuda_moea/core/cuda/cuda_transpose.cuh"
 
+#include <stdexcept>
+
+namespace {
+
+// Returns the benchmark radius for dimension-dependent constrained DTLZ problems.
+// Throws when the selected problem has no radius for M.
+float dtlz_constraint_radius(
+    MOPType problem,  // input: scalar - C1-DTLZ3, C2-DTLZ2, or C2-CONVEX-DTLZ2
+    int M             // input: scalar - objective count
+) {
+    switch (problem) {
+        case C1_DTLZ3:
+            switch (M) {
+                case 2: return 6.0f;
+                case 3: return 5.0f;
+                case 5: return 12.5f;
+                case 8: case 10: case 15: return 15.0f;
+            }
+            break;
+        case C2_DTLZ2:
+            switch (M) {
+                case 2: return 0.15f;
+                case 3: return 0.40f;
+                case 5: case 8: case 10: case 15: return 1.0f;
+            }
+            break;
+        case C2_CONVEX_DTLZ2:
+            switch (M) {
+                case 3: return 0.20f;
+                case 5: return 0.225f;
+                case 8: case 10: return 0.26f;
+                case 15: return 0.27f;
+            }
+            break;
+        default:
+            throw std::invalid_argument("selected DTLZ problem has no dimension-dependent radius");
+    }
+    throw std::invalid_argument("unsupported objective count for the selected constrained DTLZ problem");
+}
+
+} // namespace
+
+// Checks the benchmark dimensions before evaluation.
+void validate_mop_dimensions(
+    MOPType problem,  // input: scalar - selected benchmark problem
+    int D,            // input: scalar - decision-variable count
+    int M             // input: scalar - objective count
+) {
+    if (problem == CSDP) {
+        if (D != 7 || M != 3) {
+            throw std::invalid_argument("CSDP requires D=7 and M=3");
+        }
+        return;
+    }
+    if (M <= 0 || D < M) {
+        throw std::invalid_argument("DTLZ requires D >= M and M > 0");
+    }
+    if (problem == C1_DTLZ3 || problem == C2_DTLZ2 || problem == C2_CONVEX_DTLZ2) {
+        dtlz_constraint_radius(problem, M);
+    }
+}
+
 // ========================================================================================================================= //
 // ================ Helper Functions for Numerical Stability ================
 /**
  * Clamp value to range [min_val, max_val]
  */
-__device__ __forceinline__ float clamp_value(float val, float min_val, float max_val) {
+// Clamps a device value with fminf/fmaxf semantics.
+// return: scalar - value limited to the supplied interval
+__device__ __forceinline__ float clamp_value(
+    float val,      // input: scalar - device value to clamp
+    float min_val,  // input: scalar - lower interval endpoint
+    float max_val   // input: scalar - upper interval endpoint; at least min_val
+) {
     return fmaxf(min_val, fminf(max_val, val));
 }
 /**
  * Safe cosine function that ensures non-negative results
  * Critical for numerical stability in DTLZ2-6
  */
-__device__ __forceinline__ float safe_cos(float x) {
+// Evaluates cosine in radians and clips negative results to zero.
+// return: scalar - max(0, cos(x))
+__device__ __forceinline__ float safe_cos(
+    float x  // input: scalar - angle in radians
+) {
     return fmaxf(0.0f, cosf(x));
 }
 // ========================================================================================================================= //
-/**
- * DTLZ1 Test Function Kernel with Numerical Protection (1D Thread Structure)
- */
-template<const int WPB>
-__global__ void dtlz1_func_kernel(
-    const float* d_pop,    // input: (N, D) - d_pop
-    float* d_fit_trans,    // output: (N, M) - d_fit_trans
-    int N,
-    int D,
-    int M
-) {
-    constexpr int BLK_SIZE = WPB * WS;
-    // Static shared memory for warp reduction
-    __shared__ float sdata[WPB];
-
-    int row_idx    = blockIdx.x;
-    int tid        = threadIdx.x;
-    if (row_idx >= N) return;
-
-    // Calculate g-function domain: last k = D - M + 1 variables
-    int sum_start  = M - 1;
-    int sum_length = D - sum_start;
-
-    // Parallel summation for g-function components
-    float thread_sum = 0.0f;
-    for (int i = tid; i < sum_length; i += BLK_SIZE) {
-        int d = sum_start + i;
-        float val = d_pop[row_idx * D + d] - 0.5f;
-        // Rastrigin-like component: (xi-0.5)^2 - cos(20π(xi-0.5))
-        thread_sum += val * val - cosf(20.0f * M_PI * val);
-    }
-
-    // Warp-level reduction
-    thread_sum = warp_reduce_sum<float, WS>(thread_sum);
-
-    // Store warp results in shared memory
-    int warp_id = tid / WS;
-    int lane_id = tid % WS;
-
-    if (lane_id == 0) {
-        sdata[warp_id] = thread_sum;
-    }
-    __syncthreads();
-
-    // Final computation by thread 0
-    if (tid == 0) {
-        // Aggregate all warp results
-        float total_sum = 0.0f;
-        int num_warps = (BLK_SIZE + WS - 1) / WS;
-        for (int i = 0; i < num_warps; ++i) {
-            total_sum += sdata[i];
-        }
-
-        // Complete g-function calculation
-        float g = 100.0f * (static_cast<float>(sum_length) + total_sum);
-        float scalar = 0.5f * (1.0f + g);
-
-        // Load first M-1 decision variables for objective computation
-        float x[MAX_M];
-        for (int i = 0; i < M - 1; ++i) {
-            x[i] = d_pop[row_idx * D + i];
-        }
-
-        // Compute M objectives with numerical protection
-        for (int m = 0; m < M; ++m) {
-            float f = scalar;
-
-            // Product term with clamping for numerical stability
-            int prod_length = M - 1 - m;
-            for (int j = 0; j < prod_length; ++j) {
-                // Clamp to [0,1] to prevent invalid values
-                float x_clamped = clamp_value(x[j], 0.0f, 1.0f);
-                f *= x_clamped;
-            }
-
-            // Diversity term (1 - xi) for i > 0 with protection
-            if (m > 0) {
-                int diversity_idx = M - 1 - m;
-                if (diversity_idx < M - 1) {
-                    // Ensure non-negative diversity term
-                    float diversity_term = fmaxf(0.0f, 1.0f - x[diversity_idx]);
-                    f *= diversity_term;
-                }
-            }
-
-            d_fit_trans[row_idx * M + m] = f;
-        }
-    }
-}
-
-// ========================================================================================================================= //
-/**
- * DTLZ2 Test Function Kernel with Numerical Protection (1D Thread Structure)
- */
-template<const int WPB>
-__global__ void dtlz2_func_kernel(
-    const float* d_pop,       // input: (N, D) - d_pop
-    float* d_fit_trans,       // output: (N, M) - d_fit_trans
-    int N,
-    int D,
-    int M
-) {
-    constexpr int BLK_SIZE = WPB * WS;
-    // Static shared memory for warp reduction
-    __shared__ float sdata[WPB];
-
-    int row_idx = blockIdx.x;
-    int tid     = threadIdx.x;
-
-    if (row_idx >= N) return;
-
-    // Calculate g-function domain
-    int sum_start = M - 1;
-    int sum_length = D - sum_start;
-
-    // Parallel summation for simple quadratic g-function
-    float thread_sum = 0.0f;
-    for (int i = tid; i < sum_length; i += BLK_SIZE) {
-        int d = sum_start + i;
-        float val = d_pop[row_idx * D + d] - 0.5f;
-        thread_sum += val * val;
-    }
-
-    // Warp-level reduction
-    thread_sum = warp_reduce_sum<float, WS>(thread_sum);
-
-    int warp_id = tid / WS;
-    int lane_id = tid % WS;
-
-    if (lane_id == 0) {
-        sdata[warp_id] = thread_sum;
-    }
-    __syncthreads();
-
-    // Final computation by thread 0
-    if (tid == 0) {
-        float total_sum = 0.0f;
-        for (int i = 0; i < WPB; ++i) {
-            total_sum += sdata[i];
-        }
-
-        float g = total_sum;
-
-        // Load first M-1 decision variables
-        float x[MAX_M];
-        for (int i = 0; i < M - 1; ++i) {
-            x[i] = d_pop[row_idx * D + i];
-        }
-
-        // Compute objectives using trigonometric transformation with protection
-        for (int m = 0; m < M; ++m) {
-            float f = 1.0f + g;
-
-            // Product of cosines for convergence with numerical protection
-            for (int j = 0; j < M - 1 - m; ++j) {
-                // Use safe_cos to ensure non-negative values
-                f *= safe_cos(x[j] * M_PI / 2.0f);
-            }
-
-            // Sine term for diversity
-            if (m > 0) {
-                f *= sinf(x[M - 1 - m] * M_PI / 2.0f);
-            }
-
-            d_fit_trans[row_idx * M + m] = f;
-        }
-    }
-}
-// ========================================================================================================================= //
-template<const int WPB>
-__global__ void convex_dtlz2_func_kernel(
-    const float* d_pop,       // input: (N, D) - d_pop
-    float* d_fit_trans,       // output: (N, M) - d_fit_trans
-    int N,
-    int D,
-    int M
-) {
-    constexpr int BLK_SIZE = WPB * WS;
-    __shared__ float sdata[WPB];
-
-    int row_idx = blockIdx.x;
-    int tid     = threadIdx.x;
-
-    if (row_idx >= N) return;
-
-    // Calculate g-function domain
-    int sum_start = M - 1;
-    int sum_length = D - sum_start;
-
-    // Parallel summation for quadratic g-function
-    float thread_sum = 0.0f;
-    for (int i = tid; i < sum_length; i += BLK_SIZE) {
-        int d = sum_start + i;
-        float val = d_pop[row_idx * D + d] - 0.5f;
-        thread_sum += val * val;
-    }
-
-    // Warp-level reduction
-    thread_sum = warp_reduce_sum<float, WS>(thread_sum);
-
-    int warp_id = tid / WS;
-    int lane_id = tid % WS;
-
-    if (lane_id == 0) {
-        sdata[warp_id] = thread_sum;
-    }
-    __syncthreads();
-
-    // Final computation by thread 0
-    if (tid == 0) {
-        float total_sum = 0.0f;
-        for (int i = 0; i < WPB; ++i) {
-            total_sum += sdata[i];
-        }
-
-        float g = total_sum;
-
-        // Load first M-1 decision variables
-        float x[MAX_M];
-        for (int i = 0; i < M - 1; ++i) {
-            x[i] = d_pop[row_idx * D + i];
-        }
-
-        // Compute objectives using trigonometric transformation
-        for (int m = 0; m < M; ++m) {
-            float f = 1.0f + g;
-
-            // Product of cosines for convergence
-            for (int j = 0; j < M - 1 - m; ++j) {
-                f *= safe_cos(x[j] * M_PI / 2.0f);
-            }
-
-            // Sine term for diversity
-            if (m > 0) {
-                f *= sinf(x[M - 1 - m] * M_PI / 2.0f);
-            }
-
-            // ============================================
-            // Power transformation for CONVEX shape (Deb et al.)
-            // First M-1 objectives: f_i <- f_i^4
-            // Last objective:       f_M <- f_M^2
-            // Pareto-optimal surface: f_M + sum(sqrt(f_i)) = 1
-            // ============================================
-            if (m < M - 1) {
-                // First M-1 objectives: apply 4th power
-                f = f * f;      // f^2
-                f = f * f;      // f^4
-            } else {
-                // Last objective: apply 2nd power
-                f = f * f;      // f^2
-            }
-
-            d_fit_trans[row_idx * M + m] = f;
-        }
-    }
-}
-// ========================================================================================================================= //
-/**
- * DTLZ3 Test Function Kernel with Critical Numerical Protection (1D Thread Structure)
- */
-template<const int WPB>
-__global__ void dtlz3_func_kernel(
-    const float* d_pop,       // input: (N, D) - d_pop
-    float* d_fit_trans,       // output: (N, M) - d_fit_trans
-    int N,
-    int D,
-    int M
-) {
-    constexpr int BLK_SIZE = WPB * WS;
-    // Static shared memory for warp reduction
-    __shared__ float sdata[WPB];
-
-    int row_idx = blockIdx.x;
-    int tid = threadIdx.x;
-
-    if (row_idx >= N) return;
-
-    // Calculate g-function domain
-    int sum_start = M - 1;
-    int sum_length = D - sum_start;
-
-    // Parallel summation for multimodal g-function (same as DTLZ1)
-    float thread_sum = 0.0f;
-    for (int i = tid; i < sum_length; i += BLK_SIZE) {
-        int d = sum_start + i;
-        float val = d_pop[row_idx * D + d] - 0.5f;
-        thread_sum += val * val - cosf(20.0f * M_PI * val);
-    }
-
-    // Warp-level reduction
-    thread_sum = warp_reduce_sum<float, WS>(thread_sum);
-
-    int warp_id = tid / WS;
-    int lane_id = tid % WS;
-
-    if (lane_id == 0) {
-        sdata[warp_id] = thread_sum;
-    }
-    __syncthreads();
-
-    // Final computation by thread 0
-    if (tid == 0) {
-        float total_sum = 0.0f;
-        for (int i = 0; i < WPB; ++i) {
-            total_sum += sdata[i];
-        }
-
-        // Multimodal g-function
-        float g = 100.0f * (static_cast<float>(sum_length) + total_sum);
-
-        float x[MAX_M];
-        for (int i = 0; i < M - 1; ++i) {
-            x[i] = d_pop[row_idx * D + i];
-        }
-
-        // Same objective computation as DTLZ2 but with critical protection
-        for (int m = 0; m < M; ++m) {
-            float f = 1.0f + g;
-
-            // CRITICAL: Use safe_cos to prevent negative values
-            for (int j = 0; j < M - 1 - m; ++j) {
-                f *= safe_cos(x[j] * M_PI / 2.0f);
-            }
-
-            if (m > 0) {
-                f *= sinf(x[M - 1 - m] * M_PI / 2.0f);
-            }
-
-            d_fit_trans[row_idx * M + m] = f;
-        }
-    }
-}
-
-// ========================================================================================================================= //
-/**
- * DTLZ4 Test Function Kernel with Numerical Protection (1D Thread Structure)
- */
-template<const int WPB>
-__global__ void dtlz4_func_kernel(
-    const float* d_pop,       // input: (N, D) - d_pop
-    float* d_fit_trans,       // output: (N, M) - d_fit_trans
-    int N,
-    int D,
-    int M,
-    float alpha
-) {
-    constexpr int BLK_SIZE = WPB * WS;
-    // Static shared memory for warp reduction
-    __shared__ float sdata[WPB];
-
-    int row_idx = blockIdx.x;
-    int tid = threadIdx.x;
-    if (row_idx >= N) return;
-
-    // Calculate g-function domain
-    int sum_start = M - 1;
-    int sum_length = D - sum_start;
-
-    // Parallel summation for quadratic g-function
-    float thread_sum = 0.0f;
-    for (int i = tid; i < sum_length; i += BLK_SIZE) {
-        int d = sum_start + i;
-        float val = d_pop[row_idx * D + d] - 0.5f;
-        thread_sum += val * val;
-    }
-
-    // Warp-level reduction
-    thread_sum = warp_reduce_sum<float, WS>(thread_sum);
-
-    int warp_id = tid / WS;
-    int lane_id = tid % WS;
-
-    if (lane_id == 0) {
-        sdata[warp_id] = thread_sum;
-    }
-    __syncthreads();
-
-    // Final computation by thread 0
-    if (tid == 0) {
-        float total_sum = 0.0f;
-        for (int i = 0; i < WPB; ++i) {
-            total_sum += sdata[i];
-        }
-
-        float g = total_sum;
-
-        float x[MAX_M];
-        for (int i = 0; i < M - 1; ++i) {
-            x[i] = d_pop[row_idx * D + i];
-        }
-
-        // Compute objectives with alpha bias and protection
-        for (int m = 0; m < M; ++m) {
-            float f = 1.0f + g;
-
-            // Apply x^α transformation for bias with safe_cos
-            for (int j = 0; j < M - 1 - m; ++j) {
-                // Use safe_cos for numerical stability with alpha power
-                f *= safe_cos(powf(x[j], alpha) * M_PI / 2.0f);
-            }
-
-            if (m > 0) {
-                f *= sinf(powf(x[M - 1 - m], alpha) * M_PI / 2.0f);
-            }
-
-            d_fit_trans[row_idx * M + m] = f;
-        }
-    }
-}
-// ========================================================================================================================= //
-template<const int WPB>
-__global__ void dtlz5_func_kernel(
-    const float* __restrict__ d_pop,    // input: (N, D) - d_pop
-    float* __restrict__ d_fit_trans,    // output: (N, M) - d_fit_trans
-    int N,
-    int D,
-    int M
-) {
-    constexpr int BLK_SIZE   = WS * WPB;
-    constexpr uint32_t FMASK = 0xFFFFFFFFu;
-
-    int tidx = blockIdx.x;
-    int tid = threadIdx.x;
-    if (tidx >= N) return;
-    // ========== Phase 1: Parallel g computation with shuffle reduction ==========
-    int k = D - M + 1;
-    int sum_start = M - 1;
-
-    // Coalesced memory reads - each thread reads different elements
-    float local_sum = 0.0f;
-    for (int base = 0; base < k; base += BLK_SIZE) {
-        int i = base + tid;
-        if (i < k) {
-            int d = sum_start + i;
-            // Use __ldg for better cache behavior (read-only cache)
-            float val = __ldg(&d_pop[tidx * D + d]) - 0.5f;
-            local_sum += val * val;
-        }
-    }
-
-    // Warp-level reduction using shuffle (no shared memory needed!)
-    #pragma unroll
-    for (int offset = WS/2; offset > 0; offset /= 2) {
-        local_sum += __shfl_down_sync(FMASK, local_sum, offset);
-    }
-
-    // Inter-warp reduction if block has multiple warps
-    __shared__ float warp_sums[WPB];
-    int warp_id = tid / WS;
-    int lane_id = tid % WS;
-
-    if (lane_id == 0) {
-        warp_sums[warp_id] = local_sum;
-    }
-    __syncthreads();
-
-    // Final reduction by first warp
-    float g = 0.0f;
-    if (warp_id == 0) {
-        float wsum = (lane_id < WPB) ? warp_sums[lane_id] : 0.0f;
-        #pragma unroll
-        for (int offset = WS >> 1; offset > 0; offset /= 2) {
-            wsum += __shfl_down_sync(FMASK, wsum, offset);
-        }
-        g = wsum;
-    }
-
-    // Broadcast g to all threads
-    g = __shfl_sync(FMASK, g, 0);
-    if (warp_id > 0) {
-        // For multi-warp blocks, use shared memory for inter-warp broadcast
-        __shared__ float g_shared;
-        if (tid == 0) g_shared = g;
-        __syncthreads();
-        g = g_shared;
-    }
-
-    // ========== Phase 2: Compute theta in registers ==========
-    // Each thread computes ALL theta values locally (avoids synchronization)
-    float theta[MAX_M];
-
-    // Load first M-1 decision variables (coalesced if threads load consecutively)
-    theta[0] = __ldg(&d_pop[tidx * D + 0]);
-
-    float denom = 2.0f * (1.0f + g);
-    #pragma unroll
-    for (int i = 1; i < M - 1 && i < MAX_M - 1; ++i) {
-        float xi = __ldg(&d_pop[tidx * D + i]);
-        theta[i] = (1.0f + 2.0f * g * xi) / denom;
-        theta[i] = clamp_value(theta[i], 0.0f, 1.0f);
-    }
-
-    // ========== Phase 3: Parallel objective computation ==========
-    // Each thread computes one or more objectives
-    for (int m = tid; m < M; m += BLK_SIZE) {
-        float f = 1.0f + g;
-
-        // Product of cosines
-        #pragma unroll 8
-        for (int j = 0; j < M - 1 - m && j < MAX_M - 1; ++j) {
-            f *= fmaxf(0.0f, __cosf(theta[j] * M_PI * 0.5f));
-        }
-
-        // Sine term for diversity
-        if (m > 0) {
-            f *= __sinf(theta[M - 1 - m] * M_PI * 0.5f);
-        }
-
-        // Coalesced write pattern
-        d_fit_trans[tidx * M + m] = f;
-    }
-}
-
-// ========================================================================================================================= //
-/**
- * DTLZ6 Test Function Kernel with Numerical Protection (1D Thread Structure)
- */
-template<const int WPB>
-__global__ void dtlz6_func_kernel(
-    const float* __restrict__ d_pop,    // input: (N, D) - d_pop
-    float* __restrict__ d_fit_trans,    // output: (N, M) - d_fit_trans
-    int N,
-    int D,
-    int M
-) {
-    constexpr uint32_t FMASK = 0xFFFFFFFFu;
-    constexpr int BLK_SIZE   = WS * WPB;
-
-    int tidx = blockIdx.x;
-    int tid = threadIdx.x;
-    if (tidx >= N) return;
-
-     // Inter-warp reduction using shared memory
-    __shared__ float warp_sums[WPB];
-    __shared__ float g_value;        // Single shared variable for final g
-
-    int warp_id = tid / WS;
-    int lane_id = tid % WS;
-
-    // ========== Phase 1: Parallel g computation with shuffle reduction ==========
-    int k = D - M + 1;  // Number of variables in g-function
-    int sum_start = M - 1;
-
-    // Each thread computes part of the sum
-    float local_sum = 0.0f;
-    for (int base = 0; base < k; base += BLK_SIZE) {
-        int i = base + tid;
-        if (i < k) {
-            int d = sum_start + i;
-            // Use standard memory read (not __ldg) for compatibility
-            float val = d_pop[tidx * D + d];
-            // DTLZ6 uses x^0.1 in g-function
-            local_sum += powf(val, 0.1f);
-        }
-    }
-
-    // Warp-level reduction using shuffle
-    #pragma unroll
-    for (int offset = WS >> 1; offset > 0; offset /= 2) {
-        local_sum += __shfl_down_sync(FMASK, local_sum, offset);
-    }
-
-    // Each warp leader stores its sum
-    if (lane_id == 0) {
-        warp_sums[warp_id] = local_sum;
-    }
-    __syncthreads();
-
-    // Final reduction by thread 0
-    if (tid == 0) {
-        float total_sum = 0.0f;
-        for (int i = 0; i < WPB; ++i) {
-            total_sum += warp_sums[i];
-        }
-        g_value = total_sum;  // Store in shared memory for all threads
-    }
-    __syncthreads();
-
-    // All threads now have access to g
-    float g = g_value;
-
-    // ========== Phase 2: Compute theta transformation ==========
-    // CRITICAL: Each thread needs all theta values for objective computation
-    // So we compute them redundantly in each thread (small array, worth it)
-    float theta[MAX_M];
-
-    // First theta is just x[0]
-    theta[0] = d_pop[tidx * D + 0];
-
-    // Transform remaining variables according to DTLZ5/6 formula
-    float denom = 2.0f * (1.0f + g);
-    for (int i = 1; i < M - 1; ++i) {  // Note: M-1 total theta values (0 to M-2)
-        if (i < MAX_M) {  // Bounds check for static array
-            float xi = d_pop[tidx * D + i];
-            theta[i] = (1.0f + 2.0f * g * xi) / denom;
-        }
-    }
-
-    // ========== Phase 3: Parallel objective computation ==========
-    // Each thread computes one or more objectives
-    for (int m = tid; m < M; m += BLK_SIZE) {
-        float f = 1.0f + g;
-
-        // Product of cosines for convergence
-        for (int j = 0; j < M - 1 - m; ++j) {
-            // Use standard cosf for accuracy (not __cosf)
-            // Apply safe_cos pattern from working version
-            f *= fmaxf(0.0f, cosf(theta[j] * M_PI * 0.5f));
-        }
-
-        // Sine term for diversity (only for m > 0)
-        if (m > 0) {
-            int theta_idx = M - 1 - m;
-            if (theta_idx >= 0 && theta_idx < M - 1) {  // Bounds check
-                f *= sinf(theta[theta_idx] * M_PI * 0.5f);
-            }
-        }
-
-        // Coalesced write pattern
-        d_fit_trans[tidx * M + m] = f;
-    }
-}
-// ========================================================================================================================= //
-/**
- * DTLZ7 Test Function Kernel (1D Thread Structure)
- */
-template<const int WPB>
-__global__ void dtlz7_func_kernel(
-    const float* d_pop,       // input: (N, D) - d_pop
-    float* d_fit_trans,       // output: (N, M) - d_fit_trans
-    int N,
-    int D,
-    int M
-) {
-    constexpr int BLK_SIZE = WS * WPB;
-    // Static shared memory for warp reduction
-    __shared__ float sdata[WPB];
-
-    int row_idx    = blockIdx.x;
-    int tid        = threadIdx.x;
-    if (row_idx >= N) return;
-
-    // Calculate g-function parameters
-    int k = D - M + 1;
-    int sum_start = D - k;
-
-    // Parallel summation for linear g-function
-    float thread_sum = 0.0f;
-    for (int i = tid; i < k; i += BLK_SIZE) {
-        int d = sum_start + i;
-        thread_sum += d_pop[row_idx * D + d];
-    }
-
-    // Warp-level reduction
-    thread_sum = warp_reduce_sum<float, WS>(thread_sum);
-
-    int warp_id = tid / WS;
-    int lane_id = tid % WS;
-
-    if (lane_id == 0) {
-        sdata[warp_id] = thread_sum;
-    }
-    __syncthreads();
-
-    // Final computation by thread 0
-    if (tid == 0) {
-        float total_sum = 0.0f;
-        for (int i = 0; i < WPB; ++i) {
-            total_sum += sdata[i];
-        }
-
-        // Linear g-function
-        float g = 1.0f + (9.0f / static_cast<float>(k)) * total_sum;
-
-        // First M-1 objectives are directly the decision variables
-        float f[MAX_M];
-        for (int i = 0; i < M - 1; ++i) {
-            f[i] = d_pop[row_idx * D + i];
-            d_fit_trans[row_idx * M + i] = f[i];
-        }
-
-        // Compute h function for disconnected regions
-        float h_sum = 0.0f;
-        for (int i = 0; i < M - 1; ++i) {
-            h_sum += (f[i] / (1.0f + g)) * (1.0f + sinf(3.0f * M_PI * f[i]));
-        }
-        float h = static_cast<float>(M) - h_sum;
-
-        // Last objective
-        d_fit_trans[row_idx * M + (M - 1)] = (1.0f + g) * h;
-    }
-}
-// ========================================================================================================================= //
 // CSDP: three objectives with ten inequality constraints, D = 7
+// Computes CSDP objectives in individual-major device storage.
+// input: scalar - WPB is warps per block for DTLZ reductions; launch WPB * WS threads.
+// CSDP keeps this template parameter for interface compatibility and does not use it.
 template<const int WPB>
 __global__ void csdp_func_kernel(
-    const float* d_pop,       // input: (N, D) - d_pop
-    float* d_fit_trans,       // output: (N, M) - d_fit_trans
-    int N
+    const float* d_pop,  // input: (N, 7) - contiguous device CSDP decisions; physical stride is seven
+    float* d_fit_trans,  // output: (N, 3) - contiguous device CSDP objectives; M must be three in the wrapper
+    int N                // input: scalar - individual count and physical objective-row stride; positive for kernel launches
 ) {
 
-    int tidx = blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t tidx = blockIdx.x * blockDim.x + threadIdx.x;
     if (tidx >= N) return;
 
     float x1 = d_pop[tidx * 7 + 0];
@@ -741,72 +123,211 @@ __global__ void csdp_func_kernel(
     d_fit_trans[tidx * 3 + 1] = F;
     d_fit_trans[tidx * 3 + 2] = 0.5f * (V_MBP + V_FD);
 }
+
+// Retain the original 256-lane reduction tree. The leading row of the
+// objective-major output is scratch until the next kernel produces f[0].
+template<MOPType Problem, int WPB>
+__global__ void dtlz_distance_kernel(
+    const float* __restrict__ d_pop,       // input: (N, D) - contiguous decisions by individual
+    float* __restrict__ totals,            // output: (N,) - per-individual distance sums
+    int D,                                // input: scalar - decision-variable count, at least M
+    int M                                 // input: scalar - runtime objective count
+) {
+    constexpr int block_size = WPB * WS;
+    __shared__ float warp_sums[WPB];
+
+    const size_t individual = blockIdx.x;
+    const int tid = threadIdx.x;
+    const float* decisions = d_pop + individual * D;
+
+    float distance_sum = 0.0f;
+    for (size_t i = static_cast<size_t>(M - 1) + tid; i < static_cast<size_t>(D); i += block_size) {
+        const float x = decisions[i];
+        if constexpr (Problem == DTLZ6) {
+            distance_sum += powf(x, 0.1f);
+        } else if constexpr (Problem == DTLZ7) {
+            distance_sum += x;
+        } else {
+            const float delta = x - 0.5f;
+            if constexpr (Problem == DTLZ1 || Problem == DTLZ3) {
+                distance_sum += delta * delta - cosf(20.0f * M_PI * delta);
+            } else {
+                distance_sum += delta * delta;
+            }
+        }
+    }
+    distance_sum = warp_reduce_sum<float, WS>(distance_sum);
+    if (tid % WS == 0) warp_sums[tid / WS] = distance_sum;
+    __syncthreads();
+
+    if constexpr (Problem == DTLZ5) {
+        // Small DTLZ5 originally used a second warp reduction. Changing
+        // the addition order here affects mating decisions generations later.
+        if (M <= MAX_M) {
+            if (tid < WS) {
+                const float part = tid < WPB ? warp_sums[tid] : 0.0f;
+                const float total = warp_reduce_sum<float, WS>(part);
+                if (tid == 0) totals[individual] = total;
+            }
+            return;
+        }
+    }
+    if (tid == 0) {
+        float total = 0.0f;
+        for (int warp = 0; warp < WPB; ++warp) total += warp_sums[warp];
+        totals[individual] = total;
+    }
+}
+
+// A lane now owns an individual, so the other lanes need not wait for a
+// single thread to finish all the trigonometry. Reuse the left-to-right
+// product prefixes without reassociating any floating-point operations.
+template<MOPType Problem>
+__global__ void dtlz_objectives_kernel(
+    const float* __restrict__ d_pop,        // input: (N, D) - contiguous decisions
+    float* __restrict__ d_fit_trans,        // output: (N, M) - optional individual-major objectives
+    float* __restrict__ d_fit,              // update: (M, N) - totals in row zero, then objectives
+    int N, int D, int M
+) {
+    const size_t individual = blockIdx.x * blockDim.x + threadIdx.x;
+    if (individual >= N) return;
+    const float* decisions = d_pop + individual * D;
+    const int n_dist = D - M + 1;
+    const float total = d_fit[individual];
+    auto write = [=] __device__ (int objective, float value) {
+        if (d_fit_trans) d_fit_trans[individual * M + objective] = value;
+        d_fit[static_cast<size_t>(objective) * N + individual] = value;
+    };
+
+    if constexpr (Problem == DTLZ7) {
+        const float g = 1.0f + (9.0f / static_cast<float>(n_dist)) * total;
+        const float scale = 1.0f + g;
+        float h_sum = 0.0f;
+        for (int i = 0; i < M - 1; ++i) {
+            const float f = decisions[i];
+            write(i, f);
+            h_sum += (f / scale) * (1.0f + sinf(3.0f * M_PI * f));
+        }
+        write(M - 1, scale * (static_cast<float>(M) - h_sum));
+    } else {
+        float g = total;
+        if constexpr (Problem == DTLZ1 || Problem == DTLZ3) {
+            g = 100.0f * (static_cast<float>(n_dist) + total);
+        }
+        float prefix = 1.0f + g;
+        if constexpr (Problem == DTLZ1) prefix *= 0.5f;
+
+        // Objective M-1-i needs the first i factors and the diversity term at i.
+        for (int i = 0; i < M - 1; ++i) {
+            const float x = decisions[i];
+            const int objective = M - 1 - i;
+            if constexpr (Problem == DTLZ1) {
+                write(objective, prefix * fmaxf(0.0f, 1.0f - x));
+                prefix *= clamp_value(x, 0.0f, 1.0f);
+            } else {
+                float theta = x;
+                if constexpr (Problem == DTLZ4) {
+                    theta = powf(x, 100.0f);
+                } else if constexpr (Problem == DTLZ5 || Problem == DTLZ6) {
+                    if (i != 0) {
+                        theta = (1.0f + 2.0f * g * x) / (2.0f * (1.0f + g));
+                        if constexpr (Problem == DTLZ5) {
+                            theta = clamp_value(theta, 0.0f, 1.0f);
+                        }
+                    }
+                }
+                const float angle = theta * M_PI * 0.5f;
+                if constexpr (Problem == DTLZ5) {
+                    write(objective, prefix * __sinf(angle));
+                    prefix *= fmaxf(0.0f, __cosf(angle));
+                } else {
+                    float f = prefix * sinf(angle);
+                    if constexpr (Problem == CONVEX_DTLZ2) {
+                        f *= f;
+                        if (i != 0) f *= f;
+                    }
+                    write(objective, f);
+                    prefix *= safe_cos(angle);
+                }
+            }
+        }
+
+        if constexpr (Problem == CONVEX_DTLZ2) {
+            prefix *= prefix;
+            if (M > 1) prefix *= prefix;
+        }
+        write(0, prefix);
+    }
+}
+
+template<MOPType Problem>
+static void launch_dtlz(float* population, float* transposed, float* objectives,
+                        int n, int dimensions, int m, cudaStream_t stream) {
+    constexpr int warps = 8;
+    constexpr int threads = 128;
+    dtlz_distance_kernel<Problem, warps><<<n, warps * WS, 0, stream>>>(
+        population, objectives, dimensions, m);
+    CUDA_CHECK(cudaGetLastError());
+    dtlz_objectives_kernel<Problem><<<(n + threads - 1) / threads, threads, 0, stream>>>(
+        population, transposed, objectives, n, dimensions, m);
+}
+
 // ========================================================================================================================= //
 /**
  * Unified compute function for all DTLZ test functions (1D Thread Structure)
  */
+// DTLZ writes objective-major data directly. Only CSDP requires a transpose workspace.
 void compute_fv(
-    float* d_pop,           // input: (N, D) - d_pop
-    float* d_fit_trans,     // output: (N, M) - d_fit_trans
-    float* d_fit,           // output: (M, N) - transposed fitness matrix
-    int N,                  // input: scalar - population size
-    int D,                  // input: scalar - number of decision variables
-    int M,                  // input: scalar - number of objectives
-    cudaStream_t fit_stream,// input: scalar - CUDA stream for fitness computation
-    MOPType dtlz_type       // input: scalar - selected DTLZ problem type
+    float* d_pop,             // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,       // output: (N, M) - optional individual-major output, required for CSDP
+    float* d_fit,             // output: (M, N) - contiguous objective-major device values; physical row stride N
+    int N,                    // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                    // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                    // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream,  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+    MOPType dtlz_type         // input: scalar - unconstrained DTLZ, convex DTLZ2, or CSDP objective selector
 )
 {
-    // Memory and kernel configuration
-    constexpr int WPB  = 8;
-    constexpr int BLK_SIZE = WPB * WS;
-    // Grid and block dimensions - 1D STRUCTURE
-    dim3 block_dtlz(BLK_SIZE);  // 1D block with BLK_SIZE threads
-    dim3 grid_dtlz(N);            // 1D grid with N blocks
+    validate_mop_dimensions(dtlz_type, D, M);
 
     // Launch appropriate kernel based on DTLZ type
     switch(dtlz_type) {
         case DTLZ1:
-            dtlz1_func_kernel<WPB><<<grid_dtlz, block_dtlz, 0, fit_stream>>>(
-                d_pop, d_fit_trans, N, D, M);
+            launch_dtlz<DTLZ1>(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream);
             break;
 
         case DTLZ2:
-            dtlz2_func_kernel<WPB><<<grid_dtlz, block_dtlz, 0, fit_stream>>>(
-                d_pop, d_fit_trans, N, D, M);
+            launch_dtlz<DTLZ2>(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream);
             break;
 
         case DTLZ3:
-            dtlz3_func_kernel<WPB><<<grid_dtlz, block_dtlz, 0, fit_stream>>>(
-                d_pop, d_fit_trans, N, D, M);
+            launch_dtlz<DTLZ3>(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream);
             break;
 
         case DTLZ4:
-            dtlz4_func_kernel<WPB><<<grid_dtlz, block_dtlz, 0, fit_stream>>>(
-                d_pop, d_fit_trans, N, D, M, 100.0f);
+            launch_dtlz<DTLZ4>(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream);
             break;
 
         case DTLZ5:
-            dtlz5_func_kernel<WPB><<<grid_dtlz, block_dtlz, 0, fit_stream>>>(
-                d_pop, d_fit_trans, N, D, M);
+            launch_dtlz<DTLZ5>(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream);
             break;
 
         case DTLZ6:
-            dtlz6_func_kernel<WPB><<<grid_dtlz, block_dtlz, 0, fit_stream>>>(
-                d_pop, d_fit_trans, N, D, M);
+            launch_dtlz<DTLZ6>(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream);
             break;
 
         case DTLZ7:
-            dtlz7_func_kernel<WPB><<<grid_dtlz, block_dtlz, 0, fit_stream>>>(
-                d_pop, d_fit_trans, N, D, M);
+            launch_dtlz<DTLZ7>(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream);
             break;
 
         case CONVEX_DTLZ2:
-            convex_dtlz2_func_kernel<WPB><<<grid_dtlz, block_dtlz, 0, fit_stream>>>(
-                d_pop, d_fit_trans, N, D, M);
+            launch_dtlz<CONVEX_DTLZ2>(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream);
             break;
 
         case CSDP:
-               csdp_func_kernel<WPB><<<((N + BLK_SIZE - 1) / BLK_SIZE), BLK_SIZE, 0, fit_stream>>>(d_pop, d_fit_trans, N);
+            csdp_func_kernel<8><<<(N + 255) / 256, 256, 0, fit_stream>>>(d_pop, d_fit_trans, N);
+            CUDA_CHECK(cudaGetLastError());
+            transpose_matrix(d_fit_trans, d_fit, N, M, fit_stream);
             break;
         default:
             printf("Error: Invalid DTLZ type %d. Valid types are 1-7.\n", dtlz_type);
@@ -814,18 +335,17 @@ void compute_fv(
     }
 
     CUDA_CHECK(cudaGetLastError());
-
-    transpose_matrix(d_fit_trans, d_fit, N, M, fit_stream);
 }
 // ========================================================================================================================= //
 /**
  * C1-DTLZ1 Constraint Violation Kernel
  */
+// Writes max(f_last / 0.6 + sum(other objectives) / 0.5 - 1, 0) per individual.
 __global__ void c1_dtlz1_cv_kernel(
-    const float* __restrict__ d_fit,  // input: (M, N) - d_fit
-    float* __restrict__ d_cv,         // output: (N,) - d_cv
-    const int N,
-    const int M
+    const float* __restrict__ d_fit,  // input: (M, N) - contiguous objective-major device values; physical row stride N
+    float* __restrict__ d_cv,         // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    const int N,                      // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    const int M                       // input: scalar - objective count; CSDP requires 3
 )
 {
     const int tidx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -851,12 +371,13 @@ __global__ void c1_dtlz1_cv_kernel(
 /**
  * C1-DTLZ3 Constraint Violation Kernel
  */
+// Writes the positive product of squared-radius residuals for the annulus between radii 4 and R.
 __global__ void c1_dtlz3_cv_kernel(
-    const float* __restrict__ d_fit,  // input: (M, N) - d_fit
-    float* __restrict__ d_cv,         // output: (N,) - d_cv
-    const float R,                    // input: scalar - outer sphere radius
-    const int   N,
-    const int   M
+    const float* __restrict__ d_fit,  // input: (M, N) - contiguous objective-major device values; physical row stride N
+    float* __restrict__ d_cv,         // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    const float R,                    // input: scalar - positive constraint radius in objective coordinates
+    const int   N,                    // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    const int   M                     // input: scalar - objective count; CSDP requires 3
 )
 {
     const float R_sqr = R * R;
@@ -872,7 +393,7 @@ __global__ void c1_dtlz3_cv_kernel(
         fv_sqr += f_m * f_m;
     }
 
-    // Infeasible region: 4 <= ||f(x)||_2 <= R
+    // Positive violation occurs strictly between radii 4 and R; endpoints give zero.
     float cv_inner = fv_sqr - 16.0f;
     float cv_outer = R_sqr - fv_sqr;
 
@@ -884,12 +405,13 @@ __global__ void c1_dtlz3_cv_kernel(
 /**
  * C2-DTLZ2 Constraint Violation Kernel
  */
+// Writes positive normalized distance outside the union of axis-centered and diagonal-centered spheres.
 __global__ void c2_dtlz2_cv_kernel(
-    const float* __restrict__ d_fit,  // input: (M, N) - fitness matrix
-    float* __restrict__ d_cv,         // output: (N,) - constraint violation values
-    const float R,                    // input: scalar - sphere radius
-    const int N,                      // input: scalar - population size
-    const int M                       // input: scalar - number of objectives
+    const float* __restrict__ d_fit,  // input: (M, N) - contiguous objective-major device values; physical row stride N
+    float* __restrict__ d_cv,         // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    const float R,                    // input: scalar - positive constraint radius in objective coordinates
+    const int N,                      // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    const int M                       // input: scalar - objective count; CSDP requires 3
 ){
     const int tidx = blockIdx.x * blockDim.x + threadIdx.x;
     if (tidx >= N) return;
@@ -938,12 +460,13 @@ __global__ void c2_dtlz2_cv_kernel(
 /**
  * Convex-C2-DTLZ2 Constraint Violation Kernel (Single-Pass)
  */
+// Writes max(1 - sum of squared deviations from the objective mean / R squared, 0).
 __global__ void convex_c2_dtlz2_cv_kernel(
-    const float* __restrict__ d_fit,  // input: (M, N) - d_fit
-    float* __restrict__ d_cv,         // output: (N,) - d_cv
-    const float R,                    // input: scalar - sphere radius
-    const int N,
-    const int M
+    const float* __restrict__ d_fit,  // input: (M, N) - contiguous objective-major device values; physical row stride N
+    float* __restrict__ d_cv,         // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    const float R,                    // input: scalar - positive constraint radius in objective coordinates
+    const int N,                      // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    const int M                       // input: scalar - objective count; CSDP requires 3
 )
 {
     const float inv_M = 1.0f / static_cast<float>(M);
@@ -967,7 +490,7 @@ __global__ void convex_c2_dtlz2_cv_kernel(
     float mean = sum * inv_M;
     float variance = sum_sq - static_cast<float>(M) * mean * mean;
 
-    // Constraint: 1 - variance/R² >= 0
+    // Positive 1 - sum_squared_deviations / R² contributes to violation.
     float constraint = 1.0f - variance * inv_R_sqr;
 
     d_cv[tidx] = fmaxf(constraint, 0.0f);
@@ -976,17 +499,18 @@ __global__ void convex_c2_dtlz2_cv_kernel(
 /**
  * C3-DTLZ1 Constraint Violation Kernel
  */
+// Sums positive residuals f_m + 1 - 2 * sum(all objectives) per individual.
 __global__ void c3_dtlz1_cv_kernel(
-    const float* __restrict__ d_fit,  // input: (M, N) - d_fit
-    float* __restrict__ d_cv,         // output: (N,) - d_cv
-    const int N,
-    const int M
+    const float* __restrict__ d_fit,  // input: (M, N) - contiguous objective-major device values; physical row stride N
+    float* __restrict__ d_cv,         // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    const int N,                      // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    const int M                       // input: scalar - objective count; CSDP requires 3
 )
 {
     const int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= N) return;
 
-    // Compute 2 * Σ_{m=1}^{M-1} f_m
+    // Compute twice the sum of all M objective values.
     float fv_sum = 0.0f;
     #pragma unroll
     for (int m = 0; m < M; m++) {
@@ -1011,11 +535,12 @@ __global__ void c3_dtlz1_cv_kernel(
 /**
  * C3-DTLZ4 Constraint Violation Kernel
  */
+// Sums positive residuals 1 + 0.75 * f_m squared - sum(all squared objectives).
 __global__ void c3_dtlz4_cv_kernel(
-    const float* __restrict__ d_fit,  // input: (M, N) - d_fit
-    float* __restrict__ d_cv,         // output: (N,) - d_cv
-    const int N,
-    const int M
+    const float* __restrict__ d_fit,  // input: (M, N) - contiguous objective-major device values; physical row stride N
+    float* __restrict__ d_cv,         // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    const int N,                      // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    const int M                       // input: scalar - objective count; CSDP requires 3
 )
 {
     const int idx = blockIdx.x * blockDim.x + threadIdx.x;
@@ -1043,12 +568,13 @@ __global__ void c3_dtlz4_cv_kernel(
 }
 // ========================================================================================================================= //
 // CSDP: ten inequality constraints, D = 7
+// Sums ten positive CSDP constraint residuals per seven-variable individual.
 __global__ void csdp_cv_kernel(
-    const float* __restrict__ d_pop,  // input: (N, D) - d_pop
-    float* __restrict__ d_cv,          // output: (N,) - d_cv
-    const int N
+    const float* __restrict__ d_pop,  // input: (N, 7) - contiguous device CSDP decisions; physical stride is seven
+    float* __restrict__ d_cv,         // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    const int N                       // input: scalar - individual count and physical objective-row stride; positive for kernel launches
 ) {
-    int tidx = blockIdx.x * blockDim.x + threadIdx.x;
+    const size_t tidx = blockIdx.x * blockDim.x + threadIdx.x;
     if (tidx >= N) return;
 
     float x1 = d_pop[tidx * 7 + 0];
@@ -1091,13 +617,14 @@ __global__ void csdp_cv_kernel(
 /**
  * Unified CV dispatch for constraint DTLZ variants
  */
+// Dispatches raw nonnegative DTLZ constraint violation.
 void compute_cv(
-    const float* d_fit,       // input: (M, N) - d_fit
-    float* d_cv,              // output: (N,) - d_cv
-    int N,
-    int M,
-    cudaStream_t stream,
-    MOPType c_dtlz_type
+    const float* d_fit,   // input: (M, N) - contiguous objective-major device values; physical row stride N
+    float* d_cv,          // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    int N,                // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int M,                // input: scalar - objective count; CSDP requires 3
+    cudaStream_t stream,  // input: scalar - CUDA stream ordering this operation; caller keeps buffers alive until completion
+    MOPType c_dtlz_type   // input: scalar - constrained DTLZ selector; supported dimensions depend on the selected variant
 )
 {
     constexpr int BLK_SIZE = 256;
@@ -1110,57 +637,21 @@ void compute_cv(
         case C1_DTLZ1:
             c1_dtlz1_cv_kernel<<<grid, block, 0, stream>>>(d_fit, d_cv, N, M);
             break;
-        case C1_DTLZ3:
-            {
-                float R = 15.0f;
-                switch(M) {
-                    case 2:  R = 6.0f;   break;
-                    case 3:  R = 5.0f;   break;
-                    case 5:  R = 12.5f;  break;
-                    case 8:  break;
-                    case 10: break;
-                    case 15: break;
-                    default:
-                        printf("Error CV: Invalid M %d, please check.\n", M);
-                        return;
-                }
-                c1_dtlz3_cv_kernel<<<grid, block, 0, stream>>>(d_fit, d_cv, R, N, M);
-            }
+        case C1_DTLZ3: {
+            const float radius = dtlz_constraint_radius(c_dtlz_type, M);
+            c1_dtlz3_cv_kernel<<<grid, block, 0, stream>>>(d_fit, d_cv, radius, N, M);
             break;
-
-        case C2_DTLZ2:
-            {
-                float R = 1.0f;
-                switch(M) {
-                    case 2:  R = 0.15f;  break;
-                    case 3:  R = 0.40f;  break;
-                    case 5:  break;
-                    case 8:  break;
-                    case 10: break;
-                    case 15: break;
-                    default:
-                        printf("Error CV: Invalid M %d, please check.\n", M);
-                        return;
-                }
-                c2_dtlz2_cv_kernel<<<grid, block, 0, stream>>>(d_fit, d_cv, R, N, M);
-                break;
-            }
-        case C2_CONVEX_DTLZ2:
-            {
-                float R = 0.225f;
-                switch(M) {
-                    case 3:  R = 0.20f;  break;
-                    case 5:  R = 0.225f; break;
-                    case 8:  R = 0.26f;  break;
-                    case 10: R = 0.26f;  break;
-                    case 15: R = 0.27f;  break;
-                    default:
-                        printf("Error CV: Invalid M %d, please check.\n", M);
-                        return;
-                }
-                convex_c2_dtlz2_cv_kernel<<<grid, block, 0, stream>>>(d_fit, d_cv, R, N, M);
-                break;
-            }
+        }
+        case C2_DTLZ2: {
+            const float radius = dtlz_constraint_radius(c_dtlz_type, M);
+            c2_dtlz2_cv_kernel<<<grid, block, 0, stream>>>(d_fit, d_cv, radius, N, M);
+            break;
+        }
+        case C2_CONVEX_DTLZ2: {
+            const float radius = dtlz_constraint_radius(c_dtlz_type, M);
+            convex_c2_dtlz2_cv_kernel<<<grid, block, 0, stream>>>(d_fit, d_cv, radius, N, M);
+            break;
+        }
         case C3_DTLZ1:
             c3_dtlz1_cv_kernel<<<grid, block, 0, stream>>>(d_fit, d_cv, N, M);
             break;
@@ -1175,11 +666,12 @@ void compute_cv(
     CUDA_CHECK(cudaGetLastError());
 }
 
+// Queues the sum of ten positive CSDP constraint residuals for seven decision variables.
 void compute_csdp_cv(
-    const float* d_pop,       // input: (N, D) - d_pop
-    float* d_cv,              // output: (N,) - d_cv
-    int N,
-    cudaStream_t stream
+    const float* d_pop,  // input: (N, 7) - contiguous device CSDP decisions; physical stride is seven
+    float* d_cv,         // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    int N,               // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    cudaStream_t stream  // input: scalar - CUDA stream ordering this operation; caller keeps buffers alive until completion
 )
 {
     constexpr int BLK_SIZE = 256;
@@ -1190,81 +682,186 @@ void compute_csdp_cv(
 }
 // ========================================================================================================================= //
 // ==================================================== Unconstrained DTLZ ================================================ //
+// Queues DTLZ1 objectives and their transpose.
 void compute_dtlz1(
-    float* d_pop, float* d_fit_trans, float* d_fit,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, DTLZ1);
 }
+// Queues DTLZ2 objectives and their transpose.
 void compute_dtlz2(
-    float* d_pop, float* d_fit_trans, float* d_fit,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, DTLZ2);
 }
+// Queues DTLZ3 objectives and their transpose.
 void compute_dtlz3(
-    float* d_pop, float* d_fit_trans, float* d_fit,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, DTLZ3);
 }
+// Queues DTLZ4 objectives and their transpose.
 void compute_dtlz4(
-    float* d_pop, float* d_fit_trans, float* d_fit,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, DTLZ4);
 }
+// Queues DTLZ5 objectives and their transpose.
 void compute_dtlz5(
-    float* d_pop, float* d_fit_trans, float* d_fit,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, DTLZ5);
 }
+// Queues DTLZ6 objectives and their transpose.
 void compute_dtlz6(
-    float* d_pop, float* d_fit_trans, float* d_fit,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, DTLZ6);
 }
+// Queues DTLZ7 objectives and their transpose.
 void compute_dtlz7(
-    float* d_pop, float* d_fit_trans, float* d_fit,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, DTLZ7);
 }
 // ====================================== Constrained DTLZ ================================================================ //
+// Queues C1-DTLZ1 objectives and their transpose followed by raw constraint violation.
 void compute_c1_dtlz1(
-    float* d_pop, float* d_fit_trans, float* d_fit, float* d_cv,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    float* d_cv,             // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, DTLZ1);
     compute_cv(d_fit, d_cv, N, M, fit_stream, C1_DTLZ1);
 }
+// Queues C1-DTLZ3 objectives and their transpose followed by raw constraint violation.
 void compute_c1_dtlz3(
-    float* d_pop, float* d_fit_trans, float* d_fit, float* d_cv,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    float* d_cv,             // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, DTLZ3);
     compute_cv(d_fit, d_cv, N, M, fit_stream, C1_DTLZ3);
 }
+// Queues C2-DTLZ2 objectives and their transpose followed by raw constraint violation.
 void compute_c2_dtlz2(
-    float* d_pop, float* d_fit_trans, float* d_fit, float* d_cv,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    float* d_cv,             // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, DTLZ2);
     compute_cv(d_fit, d_cv, N, M, fit_stream, C2_DTLZ2);
 }
+// Queues C2-CONVEX-DTLZ2 objectives and their transpose followed by raw constraint violation.
 void compute_c2_convex_dtlz2(
-    float* d_pop, float* d_fit_trans, float* d_fit, float* d_cv,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    float* d_cv,             // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, CONVEX_DTLZ2);
     compute_cv(d_fit, d_cv, N, M, fit_stream, C2_CONVEX_DTLZ2);
 }
+// Queues C3-DTLZ1 objectives and their transpose followed by raw constraint violation.
 void compute_c3_dtlz1(
-    float* d_pop, float* d_fit_trans, float* d_fit, float* d_cv,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    float* d_cv,             // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, DTLZ1);
     compute_cv(d_fit, d_cv, N, M, fit_stream, C3_DTLZ1);
 }
+// Queues C3-DTLZ4 objectives and their transpose followed by raw constraint violation.
 void compute_c3_dtlz4(
-    float* d_pop, float* d_fit_trans, float* d_fit, float* d_cv,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, D) - contiguous device decisions by individual; never rebound or modified
+    float* d_fit_trans,      // output: (N, M) - contiguous device objectives by individual; caller-owned workspace
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    float* d_cv,             // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, DTLZ4);
     compute_cv(d_fit, d_cv, N, M, fit_stream, C3_DTLZ4);
 }
+// Queues CSDP objectives and their transpose followed by raw constraint violation.
 void compute_csdp(
-    float* d_pop, float* d_fit_trans, float* d_fit, float* d_cv,
-    int N, int D, int M, cudaStream_t fit_stream) {
+    float* d_pop,            // input: (N, 7) - contiguous device CSDP decisions; physical stride is seven
+    float* d_fit_trans,      // output: (N, 3) - contiguous device CSDP objectives; M must be three in the wrapper
+    float* d_fit,            // output: (M, N) - contiguous objective-major device values; physical row stride N
+    float* d_cv,             // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    int N,                   // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+    int D,                   // input: scalar - decision-variable count; D >= M for DTLZ, D = 7 for CSDP
+    int M,                   // input: scalar - objective count; CSDP requires 3
+    cudaStream_t fit_stream  // input: scalar - CUDA stream ordering objective, transpose, and optional CV kernels
+) {
     compute_fv(d_pop, d_fit_trans, d_fit, N, D, M, fit_stream, CSDP);
     compute_csdp_cv(d_pop, d_cv, N, fit_stream);
 }
@@ -1274,54 +871,122 @@ void compute_csdp(
 // ======================================================================================================================================================= //
 namespace {
 
-bool is_constrained_mop(MOPType mop_type) {
-    return mop_type >= C1_DTLZ1;
+// Maps supported constrained DTLZ problems to their base objectives; other values fall back to DTLZ1.
+// return: scalar - base problem enum or DTLZ1 fallback
+MOPType base_mop_type_for_constrained_dtlz(
+    MOPType mop_type  // input: scalar - problem enum to map
+) {
+    switch (mop_type) {
+        case C1_DTLZ1: return DTLZ1;
+        case C1_DTLZ3: return DTLZ3;
+        case C2_DTLZ2: return DTLZ2;
+        case C2_CONVEX_DTLZ2: return CONVEX_DTLZ2;
+        case C3_DTLZ1: return DTLZ1;
+        case C3_DTLZ4: return DTLZ4;
+        default: return DTLZ1;
+    }
 }
 
-MOPType constrained_base_mop(MOPType mop_type) {
-    switch (mop_type) {
-        case C1_DTLZ1:        return DTLZ1;
-        case C1_DTLZ3:        return DTLZ3;
-        case C2_DTLZ2:        return DTLZ2;
-        case C2_CONVEX_DTLZ2: return CONVEX_DTLZ2;
-        case C3_DTLZ1:        return DTLZ1;
-        case C3_DTLZ4:        return DTLZ4;
-        default:              return DTLZ1;
+// Queues raw constraint violation from existing objectives or CSDP decisions; unconstrained types produce zeros.
+static void compute_stdtest_raw_cv_only(
+    cudaStreamSync cuda_streams,  // input: object - borrowed execution/evaluation streams and synchronization events
+    const PopData& d_pop,         // input: object - borrowed population with contiguous device decisions (N, D)
+    MOPAuxData&    d_auxdata,     // input: object - borrowed auxiliary metadata; raw CV dispatch reads only the problem selector
+    const float*   d_fv,          // input: (M, N) - existing objective-major device values; physical row stride N
+    float*         d_cv,          // output: (N,) - device nonnegative constraint violation; zero denotes feasibility
+    int            M,             // input: scalar - objective count; CSDP requires 3
+    int            N              // input: scalar - individual count and physical objective-row stride; positive for kernel launches
+) {
+    cudaStream_t& fcal_stream = cuda_streams.fcal_stream;
+    const MOPType mop_type = d_auxdata.mop_type;
+
+    if (mop_type < C1_DTLZ1) {
+        CUDA_CHECK(cudaMemsetAsync(d_cv, 0, static_cast<size_t>(N) * sizeof(float), fcal_stream));
+    } else if (mop_type == CSDP) {
+        compute_csdp_cv(d_pop.d_pop, d_cv, N, fcal_stream);
+    } else {
+        compute_cv(d_fv, d_cv, N, M, fcal_stream, mop_type);
     }
 }
 
 } // namespace
 
-void MOEAStdTestEvaluator::set_iteration_context(int _n_iter, int _N_iter) {
-    n_iter = _n_iter;
-    N_iter = (_N_iter > 0) ? _N_iter : 1;
+// Stores the current evaluation index and total iteration budget for delayed CV activation.
+void MOEAStdTestEvaluator::set_iteration_context(
+    int n_iter,  // input: scalar - zero-based evaluation index; negative denotes initialization
+    int N_iter   // input: scalar - total generation count; nonpositive disables positive-ratio activation
+) {
+    n_iter_ = n_iter;
+    N_iter_ = N_iter;
 }
 
-bool MOEAStdTestEvaluator::is_cv_active(int eval_iter) const {
-    if (config.cv_activation_ratio <= 0.0f) {
-        return true;
-    }
-    if (eval_iter < 0 || N_iter <= 0) {
-        return false;
-    }
-    const float progress = static_cast<float>(eval_iter + 1) / static_cast<float>(N_iter);
-    return progress >= config.cv_activation_ratio;
+// Tests one-based progress against the ratio; nonpositive ratios activate even before iteration zero.
+// return: scalar - whether CV contributes at this evaluation index
+bool MOEAStdTestEvaluator::is_cv_active(
+    int eval_iter  // input: scalar - zero-based evaluation index; negative denotes initialization
+) const {
+    if (cv_activation_ratio <= 0.0f) return true;
+    if (N_iter_ <= 0 || eval_iter < 0) return false;
+
+    const float progress = static_cast<float>(eval_iter + 1) / static_cast<float>(N_iter_);
+    return progress >= cv_activation_ratio;
 }
 
-bool MOEAStdTestEvaluator::is_cv_activation_switch_node(int target_iter) const {
-    if (target_iter < 0) {
-        return false;
-    }
-    if (last_prepared_target_iter == target_iter) {
-        return false;
-    }
-    if (target_iter == 0) {
-        return is_cv_active(0);
-    }
-    return !is_cv_active(target_iter - 1) && is_cv_active(target_iter);
+// Detects a CV activation transition within the configured iteration range.
+// return: scalar - whether activation differs from the preceding evaluation
+bool MOEAStdTestEvaluator::is_cv_activation_switch_node(
+    int target_iter  // input: scalar - zero-based generation whose parent CV is being prepared
+) const {
+    if (target_iter < 0 || N_iter_ <= 0 || target_iter >= N_iter_) return false;
+
+    const bool prev_active = (target_iter == 0)
+        ? is_cv_active(-1)
+        : is_cv_active(target_iter - 1);
+    const bool curr_active = is_cv_active(target_iter);
+    return prev_active != curr_active;
 }
 
-void MOEAStdTestEvaluator::evaluate(cudaStreamSync cuda_streams, const PopData& d_pop, float* d_cv, float* d_fv) {
+// Refreshes parent CV once at an activation transition and orders execution after that refresh.
+// return: scalar - true only when a parent CV refresh was queued
+bool MOEAStdTestEvaluator::prepare_parent_cv(
+    cudaStreamSync cuda_streams,  // input: object - borrowed execution/evaluation streams and synchronization events
+    const PopData& d_parent,      // input: object - borrowed parent decisions; first K = min(n_active, N) individuals are read
+    const float*   d_fv,          // input: (M, K) - existing objective-major device values; physical row stride K = min(n_active, N)
+    float*         d_cv,          // update: (K,) - device CV for K = min(n_active, N); unchanged when the refresh is skipped
+    int            target_iter,   // input: scalar - zero-based generation whose parent CV is being prepared
+    int            n_active       // input: scalar - active parent count; effective count K = min(n_active, N), positive to refresh
+) {
+    if (d_auxdata.mop_type < C1_DTLZ1) return false;
+    if (d_cv == nullptr || d_fv == nullptr || n_active <= 0) return false;
+    if (target_iter == last_prepared_target_iter_) return false;
+    if (!is_cv_activation_switch_node(target_iter)) return false;
+
+    cuda_streams.wait_execstream_done_and_execute(cuda_streams.fcal_stream);
+    compute_stdtest_raw_cv_only(
+        cuda_streams,
+        d_parent,
+        d_auxdata,
+        d_fv,
+        d_cv,
+        M,
+        std::min(n_active, N));
+    cuda_streams.wait_fcalstream_done_and_execute(cuda_streams.exec_stream);
+    last_prepared_target_iter_ = target_iter;
+    printf(
+        "[StdTest-CV] parent CV activated at target_iter=%d (progress=%.6f, ratio=%.6f); refreshed fronts.\n",
+        target_iter,
+        static_cast<double>(target_iter + 1) / static_cast<double>(N_iter_),
+        static_cast<double>(cv_activation_ratio));
+    return true;
+}
+
+// Evaluates objectives and raw CV on fcal_stream, masks inactive CV, and orders exec_stream after completion.
+void MOEAStdTestEvaluator::evaluate(
+    cudaStreamSync cuda_streams,  // input: object - borrowed execution/evaluation streams and synchronization events
+    const PopData& d_pop,         // input: object - borrowed population with contiguous device decisions (N, D)
+    float* d_cv,                  // output: (N,) - device CV; zero for unconstrained problems or inactive CV iterations
+    float* d_fv                   // output: (M, N) - objective-major device values; physical row stride N
+) {
     cudaStream_t& fcal_stream = cuda_streams.fcal_stream;
 
     // Synchronize exec_stream → fcal_stream (pop/off updated on exec_stream)
@@ -1330,7 +995,8 @@ void MOEAStdTestEvaluator::evaluate(cudaStreamSync cuda_streams, const PopData& 
     const int D = d_auxdata.D;
     MOPType mop_type = d_auxdata.mop_type;
 
-    const bool is_constrained = is_constrained_mop(mop_type);
+    // Determine if this is a constrained problem
+    bool is_constrained = (mop_type >= C1_DTLZ1);
 
     if (!is_constrained) {
         // Unconstrained: compute fv, zero out cv
@@ -1339,14 +1005,14 @@ void MOEAStdTestEvaluator::evaluate(cudaStreamSync cuda_streams, const PopData& 
     } else if (mop_type == CSDP) {
         // CSDP: special handling (cv depends on d_pop, not d_fv)
         compute_fv(d_pop.d_pop, d_auxdata.d_fv_trans, d_fv, N, D, M, fcal_stream, CSDP);
-        compute_csdp_cv(d_pop.d_pop, d_cv, N, fcal_stream);
+        compute_stdtest_raw_cv_only(cuda_streams, d_pop, d_auxdata, d_fv, d_cv, M, N);
     } else {
         // Constrained DTLZ: compute fv first, then cv from d_fv
-        compute_fv(d_pop.d_pop, d_auxdata.d_fv_trans, d_fv, N, D, M, fcal_stream, constrained_base_mop(mop_type));
-        compute_cv(d_fv, d_cv, N, M, fcal_stream, mop_type);
+        compute_fv(d_pop.d_pop, d_auxdata.d_fv_trans, d_fv, N, D, M, fcal_stream, base_mop_type_for_constrained_dtlz(mop_type));
+        compute_stdtest_raw_cv_only(cuda_streams, d_pop, d_auxdata, d_fv, d_cv, M, N);
     }
 
-    if (is_constrained && !is_cv_active(n_iter)) {
+    if (is_constrained && !is_cv_active(n_iter_)) {
         CUDA_CHECK(cudaMemsetAsync(d_cv, 0, static_cast<size_t>(N) * sizeof(float), fcal_stream));
     }
 
@@ -1356,39 +1022,4 @@ void MOEAStdTestEvaluator::evaluate(cudaStreamSync cuda_streams, const PopData& 
 
     // Signal fcal_stream done → exec_stream can proceed
     cuda_streams.wait_fcalstream_done_and_execute(cuda_streams.exec_stream);
-}
-
-bool MOEAStdTestEvaluator::prepare_parent_cv(
-    cudaStreamSync cuda_streams,
-    const PopData& d_parent,
-    const float* d_fv,
-    float* d_cv,
-    int target_iter,
-    int n_active)
-{
-    if (!is_constrained_mop(d_auxdata.mop_type)) {
-        return false;
-    }
-    if (!is_cv_activation_switch_node(target_iter)) {
-        return false;
-    }
-
-    cudaStream_t& fcal_stream = cuda_streams.fcal_stream;
-    cuda_streams.wait_execstream_done_and_execute(fcal_stream);
-
-    if (d_auxdata.mop_type == CSDP) {
-        compute_csdp_cv(d_parent.d_pop, d_cv, n_active, fcal_stream);
-    } else {
-        compute_cv(d_fv, d_cv, n_active, M, fcal_stream, d_auxdata.mop_type);
-    }
-
-    last_prepared_target_iter = target_iter;
-    printf(
-        "[StdTest-CV] parent CV activated at target_iter=%d, N_iter=%d, ratio=%.6f\n",
-        target_iter,
-        N_iter,
-        config.cv_activation_ratio);
-
-    cuda_streams.wait_fcalstream_done_and_execute(cuda_streams.exec_stream);
-    return true;
 }

@@ -4,14 +4,11 @@ This checklist records verifiable release work for CUDA-MOEA. It does not
 authorize publishing and does not replace a maintainer-approved release
 procedure.
 
-## Current blockers
+## Release scope
 
-- [ ] Add a maintainer-approved license file and align package metadata with it.
-- [ ] Define and verify the package publishing procedure and target registry.
-- [ ] Decide whether public contribution, support, and security-reporting
-      channels will be offered; document only the channels that are established.
-- [ ] Record a tested platform matrix, or clearly state the narrower environment
-      used to validate the release candidate.
+- [ ] Check the [MIT license](../LICENSE) and the version tag against the package metadata.
+- [ ] Confirm the [publishing workflow](../.github/workflows/publish.yml) and target registry.
+- [ ] Record the validated environments and any limitations.
 
 ## Metadata and source
 
@@ -36,8 +33,9 @@ procedure.
 - [ ] Run `python -m unittest discover -s tests/python -v`.
 - [ ] Run the examples that are intended as supported user paths.
 - [ ] Build the wheel and inspect its file list.
-- [ ] Build and inspect the source archive after a source-distribution procedure
-      has been established.
+- [ ] Build and inspect the source archive. Build a wheel from the archive.
+- [ ] Verify that both `bin/cuda_*` programs can load the packaged CUDA core.
+- [ ] Run the native association, degenerate-front and Philox checks, then the CPU quality-metric tests.
 - [ ] Install each artifact in a clean environment and repeat the quick start.
 
 ## Documentation and benchmarks

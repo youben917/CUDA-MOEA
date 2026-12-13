@@ -6,62 +6,22 @@
 
 [English](README.md) | 简体中文
 
-面向 PyTorch 的 GPU 加速多目标进化算法库。
+**单卡运行百万种群，每代只需几毫秒。** 在一张 RTX PRO 6000 Blackwell 上求解 DTLZ2，种群容量为 **1,048,576**，每个个体有 500 个决策变量、3 个目标。连续运行 4,001 代，CUDA-NSGA-III 平均 **6.13 ms/代**，CUDA-RVEA 平均 **4.11 ms/代**。这里的耗时是种子 2887 的单次运行均值，不含初始化和结果导出。
 
-![Version](https://img.shields.io/badge/version-0.2.0-blue)
+![Version](https://img.shields.io/badge/version-1.0.0-blue)
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.9-blue)
 ![PyTorch](https://img.shields.io/badge/pytorch-%E2%89%A52.1-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-CUDA-MOEA 是运行在 NVIDIA GPU 上的多目标进化算法（MOEA）Python/PyTorch 包。
-整个进化循环——问题评估、交配选择、交叉、变异、参考方向维护和环境选择——
-全部以 CUDA 原生内核执行，种群数据在世代之间始终驻留 GPU，无需回传 host。
+CUDA-MOEA 1.0.0 是首个稳定版。标准 DTLZ1–7 实验可以从 Python 调用 `cm.run_dtlz`，也可以独立运行 CUDA 程序。自定义问题可用 `cm.NSGA3` 和 `cm.RVEA` 组合 PyTorch 算子及[原生 CUDA 问题](docs/NATIVE_PROBLEMS.zh-CN.md)。
 
-算法通过 Python API 配置和使用。除 PyTorch 自定义问题外，还支持沿用原
-C++ `IProblemEvaluator` 接口的[原生问题扩展](docs/NATIVE_PROBLEMS.zh-CN.md)，
-可独立编译并缓存；扩展 SDK 和共享 CUDA 核心随包提供。
+[安装](#安装) · [快速开始](#快速开始) · [Python API](docs/API.zh-CN.md) · [DTLZ 测试方法](tests/benchmark/scaling/README.zh-CN.md)
 
-对应的研究论文将于 2026 年 8 月发布。
+## 大种群如何在单卡上运行
 
-## 功能
-
-- **算法**：NSGA-III 与 RVEA，可通过 `NSGA3` / `RVEA` 入口或通用的
-  `Algorithm` / `AlgorithmBuilder` 接口使用。
-- **CUDA 原生流水线**：世代循环的每个阶段都是精心优化的 CUDA 内核；输入与
-  结果均为 `torch.Tensor`，提供零拷贝种群视图。
-- **内置问题**：DTLZ1–7、ConvexDTLZ2、C1/C2/C3-DTLZ 约束变体和 CSDP。
-- **可组合算子**：锦标赛/随机交配、模拟二进制交叉（SBX）、多项式/无变异、
-  Das-Dennis、自适应 RVEA 及用户自定义参考方向。
-- **PyTorch 可扩展性**：用纯 PyTorch 编写自定义问题和算子——包括神经网络
-  目标——直接接入 GPU 进化循环。
-- **完整生命周期控制**：可一次运行到底，也可逐代步进、查看实时种群，并保存
-  周期性运行快照。
-
-## 性能
-
-CUDA-MOEA 与 [EvoX](https://github.com/EMI-Group/evox) 1.3.0 的对比测试
-（CUDA-MOEA 0.1.0、PyTorch 2.12.0、NVIDIA RTX PRO 6000 Blackwell）。
-DTLZ 测试集上的世代耗时的中位加速比：
-
-| 扩展性研究 | NSGA-III | RVEA |
-| --- | ---: | ---: |
-| 基准（Group A，8 个问题） | 5.79–12.42× | 12.08–12.73× |
-| 种群规模扩展（Group B，最大可比点） | 271.92×（`N=32768`） | 247.26×（`N=16384`） |
-| 维度扩展（Group C，`D=131072`） | 10.12× | 10.27× |
-
-在标称 `N=32768` 时，EvoX RVEA 10 次重复全部显存溢出（OOM），而 CUDA-MOEA
-10 次全部完成。
-
-左列为每代运行耗时，右列为相对 EvoX 的加速比；上下分别为种群规模扩展和
-维度扩展：
-
-<p><img src="tests/benchmark/DTLZ/results/images/population_generation_time.png" alt="每代运行耗时随种群规模变化" width="49%"> <img src="tests/benchmark/DTLZ/results/images/population_speedup.png" alt="种群规模扩展加速比" width="49%"></p>
-<p><img src="tests/benchmark/DTLZ/results/images/dimension_generation_time.png" alt="每代运行耗时随决策维度变化" width="49%"> <img src="tests/benchmark/DTLZ/results/images/dimension_speedup.png" alt="维度扩展加速比" width="49%"></p>
-
-解质量（IGD）取决于具体问题和算法：两个框架各有胜负，上述结果不可外推至
-未测试的 GPU、软件栈或问题。计时范围为初始化之后的世代循环。完整的测试
-方案、统计分析和 MoRobtrol 控制套件结果见
-[综合测试报告](tests/benchmark/results/REPORT.zh-CN.md)。
+- **NSGA-III** 采用隐式非支配排序，省去显式存储支配对的开销。参考方向关联对规则网格缩小候选区间，并保留通用搜索路径。
+- **RVEA** 紧凑保存选中的个体。三目标参考网格随目标范围拉伸后，先用邻近方向收紧搜索边界，再按原有 FP32 评分和编号规则选择方向。
+- **大种群实现** 采用宽索引访问决策矩阵，复用临时缓冲区，按需启用单矩阵回放。当种群容量为 2²⁵、每个个体有 500 个变量时，一份 FP32 决策矩阵占 62.5 GiB。单矩阵回放分批评估子代，再用相同的随机数序列重建入选子代，省下第二份完整决策矩阵。
 
 ## 内置组件
 
@@ -86,22 +46,11 @@ DTLZ 测试集上的世代耗时的中位加速比：
 - OpenMP
 - 该工具链支持的 NVIDIA GPU
 
-PyTorch、CUDA Toolkit 和宿主编译器必须 ABI 兼容。本仓库目前未定义经过
-测试的操作系统矩阵。
+请确保 PyTorch、CUDA Toolkit 和宿主编译器的 ABI 兼容。独立 CUDA 程序无需 Python 或 PyTorch。
 
 ## 安装
 
-从 PyPI 安装最新发布版本：
-
-```bash
-python -m pip install cuda-moea
-```
-
-PyPI 提供的是源码包，pip 会使用本机工具链编译扩展，需要[环境要求](#环境要求)
-中列出的环境。针对完全匹配的环境（Linux x86_64、CPython 3.11、CUDA 12.8 版
-PyTorch，计算能力 80、86、89、90、100、120），
-[GitHub Releases](https://github.com/youben917/CUDA-MOEA/releases) 页面附有
-预编译 wheel。
+从本仓库构建 1.0.0。只运行原生 DTLZ 程序时，可以跳过 PyTorch，直接按[独立编译说明](tests/benchmark/scaling/README.zh-CN.md)操作。
 
 ### 从源码安装
 
@@ -123,9 +72,32 @@ CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
 | 100 | B100 / B200 |
 | 120 | RTX 50 系、RTX PRO 6000 Blackwell |
 
+H100 或 H200 对应 `CMAKE_CUDA_ARCHITECTURES=90`、`TORCH_CUDA_ARCH_LIST=9.0`。RTX PRO 6000 Blackwell 对应 `120`、`12.0`。其他型号可查阅 [NVIDIA 计算能力表](https://developer.nvidia.com/cuda/gpus)。
+
 开发模式安装请将 `install .` 替换为 `install -e .`。
 
+安装后运行 `python -c "import cuda_moea as cm; print(cm.__version__)"`，确认返回 `1.0.0`。
+
 ## 快速开始
+
+### 运行标准 DTLZ 实验
+
+`output_dir` 应指定一个未创建的目录。程序使用第一张可见 GPU，返回最终存活个体的目标值、约束违反度及每代毫秒数。
+
+```python
+import cuda_moea as cm
+
+run = cm.run_dtlz(
+    "NSGA3", "DTLZ2", output_dir="output/nsga3-dtlz2",
+    population_size=16384, dimension=500, objectives=3,
+    max_generations=4001, seed=2887,
+)
+print(run.active_count, run.objectives.shape, run.mean_ms)
+```
+
+将 `"NSGA3"` 改为 `"RVEA"` 并更换输出目录，即可切换算法。下面的可组合 API 支持自定义算子和逐代控制，显存需求和 RVEA 默认参数有所不同。
+
+### 组合 PyTorch 算子
 
 ```python
 import cuda_moea as cm
@@ -144,7 +116,7 @@ print(result.objectives.shape)   # torch.Size([1024, 3])
 print(result.constraints.shape)  # torch.Size([1024])
 ```
 
-逐代控制生命周期：
+也可以逐代执行算法。
 
 ```python
 algorithm.initialize()
@@ -153,8 +125,7 @@ while not algorithm.finished:
 result = algorithm.result()
 ```
 
-自定义问题就是纯 PyTorch。`evaluate` 内可以使用任意 `torch` 计算，
-包括神经网络：
+自定义问题可以在 `evaluate` 中直接使用 PyTorch 张量运算，包括神经网络推理。
 
 ```python
 import torch
@@ -180,87 +151,29 @@ algorithm = cm.NSGA3(
 result = algorithm.run()
 ```
 
-## 示例
+## 示例与文档
 
-[`examples/`](examples/) 目录中的可运行程序：
+| 希望完成的任务 | 入口 |
+| --- | --- |
+| 运行内置问题 | [NSGA-III 求解 DTLZ1](examples/nsga3_torch.py) · [RVEA 求解带约束的 CSDP](examples/rvea_torch.py) |
+| 自定义问题或算子 | [PyTorch 神经网络示例](examples/python_example.py) · [原生 CUDA 问题](docs/NATIVE_PROBLEMS.zh-CN.md) |
+| 查看接口与默认参数 | [Python API](docs/API.zh-CN.md) |
+| 复现实验 | [测试流程与指标](tests/benchmark/scaling/README.zh-CN.md) |
+| 构建与验证 | [开发指南](docs/DEVELOPMENT.zh-CN.md) · [评估指南](tests/evaluation/README.md) |
 
-- [`nsga3_torch.py`](examples/nsga3_torch.py)——NSGA-III 求解 500 维
-  DTLZ1，种群规模 16384，周期性保存快照。
-- [`rvea_torch.py`](examples/rvea_torch.py)——通过通用 `Algorithm` 入口
-  运行 RVEA 求解带约束的 CSDP 问题。
-- [`python_example.py`](examples/python_example.py)——完全自定义配置：
-  神经网络目标，外加自定义交配、交叉、变异和参考方向。
+## 升级到 1.0.0
 
-## 文档
+`cm.NSGA3` 和 `cm.RVEA` 继续支持自定义算子和逐代执行。`cm.run_dtlz` 返回 `DTLZResult`，可从磁盘读取最终目标值、约束违反度和逐代耗时。
 
-- [Python/PyTorch API 参考](docs/API.zh-CN.md)
-- [开发与打包指南](docs/DEVELOPMENT.zh-CN.md)
-- [发布前检查清单](docs/RELEASE_CHECKLIST.md)
-- [评估指南](tests/evaluation/README.md)
-- [Benchmark 执行指南](tests/benchmark/README.zh-CN.md)
-- [Benchmark 测试方案](tests/benchmark/TEST_PLAN.zh-CN.md)
-- [综合测试报告](tests/benchmark/results/REPORT.zh-CN.md)
-- [DTLZ 报告](tests/benchmark/DTLZ/results/REPORT.zh-CN.md)
-- [MoRobtrol 报告](tests/benchmark/MoRobtrol/results/REPORT.zh-CN.md)
+- 使用原生问题扩展时，请用新版 SDK 重新构建。
+- CSDP 使用 7 个决策变量和 3 个目标。请核对旧配置中的维度。
+- `sparse_ratio` 保留用于接口兼容。隐式非支配排序无需预留支配对缓冲区。
 
-## 测试
-
-安装项目后，在仓库根目录运行 Python 测试套件：
+安装后可在仓库根目录运行 Python 测试。依赖 CUDA 的测试在没有可用 GPU 时会跳过。
 
 ```bash
 python -m unittest discover -s tests/python -v
 ```
-
-CUDA 不可用时，依赖 CUDA 的 API 测试会被跳过。Benchmark 运行有额外的
-依赖以及更高的硬件和时间成本，请参阅专门的
-[benchmark 指南](tests/benchmark/README.zh-CN.md)。
-
-## 项目结构
-
-```text
-CUDA-MOEA/
-├── docs/                 # API、开发与发布文档
-├── examples/             # Python 示例
-├── python/
-│   ├── cuda_moea/        # Python 公共包
-│   └── csrc/             # 包私有的原生 CUDA 扩展
-├── tests/                # 单元、评估与 benchmark 测试
-├── CMakeLists.txt        # 原生构建配置
-├── pyproject.toml        # Python 包元数据
-└── setup.py              # 基于 CMake 的扩展构建
-```
-
-## 更新日志
-
-### [0.2.0](https://github.com/youben917/CUDA-MOEA/releases/tag/v0.2.0)
-
-- 新增 `NativeProblem`，可沿用原有 `IProblemEvaluator` 接口编写 C++/CUDA
-  自定义问题，并通过 Python API 使用。
-- 支持手动编译、首次使用时编译并缓存，以及在构建 Python 包时按需编译。
-  兼容的缓存构建会被复用，修改问题参数无需重新编译。
-- 随包提供原生扩展 SDK 和共享 CUDA 核心，支持参数校验和 SDK 兼容性检查。
-- 新增 [BiSphere 示例](examples/native/bi_sphere/)和
-  [原生问题指南](docs/NATIVE_PROBLEMS.zh-CN.md)，并补充编译缓存、数值结果、
-  CUDA stream、重置和结果生命周期测试。
-- 新增 PyTorch 与原生实现的配对性能测试、图表及
-  [中文报告](tests/benchmark/native/results/REPORT.zh-CN.md)
-  （[PDF](tests/benchmark/native/results/REPORT.zh-CN.pdf)），分别报告问题评估
-  与完整优化的耗时。
-
-### [0.1.0](https://github.com/youben917/CUDA-MOEA/releases/tag/v0.1.0)
-
-- 首次发布 Python/PyTorch 包，提供 NSGA-III、RVEA 的 CUDA 实现、内置测试问题
-  和可配置的进化算子。
-- 支持 PyTorch 自定义问题与算子、逐代执行、零拷贝种群视图和结果快照。
-- 建立自动化发布流程：源码包发布到 PyPI，预编译 Linux CUDA wheel 随
-  GitHub Release 提供。
-
-## 发布状态
-
-包元数据标识的当前版本为 `0.2.0`。推送 `v<版本号>` 标签会触发
-`.github/workflows/publish.yml` 中的自动化发布流程：版本一致性检查、
-测试、构建 sdist 与 Linux CUDA wheel、通过可信发布上传 PyPI，并创建
-GitHub Release。当前检出尚未声明支持/安全渠道。
 
 ## 许可证
 
