@@ -125,8 +125,19 @@ struct nsga3::FrontSorter {
     uint32_t* mask = nullptr;
     ll capacity = 0;
     bool prop_free = false;
+    bool filled_by_first_front = false;
 
     bool legacy() const { return mode == SortMode::Legacy; }
+
+    // The previous cutoff is already on the host. A single front avoids
+    // repeated mask passes, extending the useful range of the general
+    // index. This hint only chooses the layout, never the new cutoff.
+    FrontIndex index_for(int m, int rows, int needed) const {
+        if (mode == SortMode::Owim) return FrontIndex::Owim;
+        if (mode == SortMode::Unified) return FrontIndex::Adaptive;
+        if (rows > needed) return nsga3::merge_front_index(m, rows, filled_by_first_front);
+        return FrontIndex::Hierarchical;
+    }
 
     // Return the bytes that can alias the expired variation workspace.
     size_t prepare(int m, int n, cudaMemPool_t pool, cudaStream_t stream) {
@@ -147,8 +158,11 @@ struct nsga3::FrontSorter {
              int* scratch, int m, int rows, int needed, int step = -1, int steps = 0) {
         const auto stream = streams.exec_stream;
         if (!legacy()) {
-            const FrontIndex index = mode == SortMode::Tree ? FrontIndex::Hierarchical : FrontIndex::Adaptive;
-            return rank_implicit_fronts(cv, fv, fronts, scratch, assigned, m, rows, needed, pool, stream, index);
+            const int cutoff = rank_implicit_fronts(cv, fv, fronts, scratch, assigned, m, rows, needed,
+                                                    pool, stream, index_for(m, rows, needed));
+            // Parent initialization and a CV refresh invalidate the hint.
+            filled_by_first_front = rows > needed && cutoff == 0;
+            return cutoff;
         }
         if (rows != needed)
             return run_ndsort(cv, fv, fronts, pairs, mask, scratch, edges, assigned, flag, capacity,

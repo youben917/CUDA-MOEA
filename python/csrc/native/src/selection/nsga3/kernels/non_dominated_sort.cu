@@ -1343,18 +1343,19 @@ int rank_implicit_fronts(const float* cv, const float* fv, int* fronts, int* scr
     // every objective and strictly better in one. Ordered leaves index
     // one or two axes and bound the other with an exact live minimum.
     int cutoff = -1;
-    if (m == 2) {
+    if (m == 2 && index != FrontIndex::Owim) {
         if (index == FrontIndex::Hierarchical)
             cutoff = large_fronts::hierarchy_2d::rank(cv, fv, fronts, scratch, assigned, n, needed, pool, stream);
         else
             cutoff = fronts_2d::compute(cv, fv, fronts, assigned, scratch, nullptr, 0, n, needed, pool, stream);
-    } else if (m == 3 && large_fronts::ordered_3d::worth_building(n)) {
+    } else if (m == 3 && index != FrontIndex::Owim && large_fronts::ordered_3d::worth_building(n)) {
         const auto rank = index == FrontIndex::Hierarchical ? large_fronts::ordered_3d::rank<true>
                                                             : large_fronts::ordered_3d::rank<false>;
         cutoff = rank(cv, fv, fronts, scratch, assigned, n, needed, pool, stream);
     }
     if (cutoff >= 0) return cutoff;
-    return large_fronts::rank_general(cv, fv, fronts, scratch, assigned, m, n, needed, pool, stream);
+    return large_fronts::rank_general(cv, fv, fronts, scratch, assigned, m, n, needed, pool, stream,
+                                      index == FrontIndex::Owim);
 }
 
 // Select the first complete front without an edge list. The caller packs

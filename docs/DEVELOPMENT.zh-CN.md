@@ -34,6 +34,14 @@ CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
 
 [种群扩展实验](../tests/benchmark/scaling/README.zh-CN.md)给出了无需 Python 的 CMake 编译命令、自适应网格穷举校验和 Philox 校验方法。Python 包内的 `cuda_moea/bin` 包含同一套 `cuda_nsga3` 和 `cuda_rvea` 程序，从相邻的 `../lib` 加载共享核心。SDK 更新后请重新编译自定义原生问题扩展。
 
+CUDA-NSGA-III 默认使用 `--ndsort tree`，每次合并父代和子代时选择索引。N 表示父代种群规模。双目标下，仅当 N ≤ 8,192 且上次合并的第一前沿已填满所有保留名额时，优先使用 OWIM。三目标下，N ≤ 32,768 时优先使用 OWIM，若上次第一前沿已填满名额，上限提高到 65,536。其余双目标和三目标情况使用专用树。四个及以上目标在所有规模下都优先使用 OWIM。每次合并都会重新计算排名。
+
+在相同参数下分别运行带和不带 `--ndsort owim` 的命令，即可比较区间掩码与默认策略。指定该选项后，两个及以上目标均优先使用区间掩码。两种模式在索引无法继续推进或工作区不足时都保留精确回退路径。
+
+```bash
+./build/cuda_nsga3 --problem DTLZ2 --M 3 --D 500 --N 65536 --N_iter 10 --ndsort owim
+```
+
 ## 检查与测试
 
 语法检查：

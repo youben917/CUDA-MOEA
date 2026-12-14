@@ -27,19 +27,40 @@ On DTLZ2 at **1,048,576** candidates, NSGA-III averaged
 the capacity (2²⁵), they averaged **248.04 ms** and **166.49 ms**
 per generation, respectively.
 
-![Version](https://img.shields.io/badge/version-1.0.0-blue)
+![Version](https://img.shields.io/badge/version-1.0.1-blue)
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.9-blue)
 ![PyTorch](https://img.shields.io/badge/pytorch-%E2%89%A52.1-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-CUDA-MOEA 1.0.0 is the first stable release. Run DTLZ1–7 with `cm.run_dtlz`
+Run DTLZ1–7 with `cm.run_dtlz`
 or the standalone CUDA programs. For custom problems, `cm.NSGA3` and
 `cm.RVEA` combine PyTorch operators with [native CUDA problems](docs/NATIVE_PROBLEMS.md).
 
-[Install](#installation) · [Quick start](#quick-start) · [All measurements](tests/benchmark/scaling/results/README.md) · [Reproduce the study](tests/benchmark/scaling/README.md)
+[Changelog](#changelog) · [Install](#installation) · [Quick start](#quick-start) · [All measurements](tests/benchmark/scaling/results/README.md) · [Reproduce the study](tests/benchmark/scaling/README.md)
+
+## Changelog
+
+### v1.0.1
+
+- CUDA-NSGA-III now uses up to 1,024 samples per indexed objective to set the boundaries of 128 bins. On large inputs, it skips whole pages of candidates that cannot dominate the point being ranked.
+- Two- and three-objective runs select between interval masks (OWIM) and specialized trees. The standalone runner accepts [`--ndsort owim`](docs/DEVELOPMENT.md#standalone-runners) to try the mask algorithm at any objective count from two up.
+- The index reuses temporary storage and caches up to 16 objective values per query. Exact dominance checks still cover every objective in FP32. The Python API and CUDA-RVEA are unchanged.
+
+### v1.0.0
+
+- The first stable release added `cm.run_dtlz` and standalone CUDA runners. Both algorithms can run with one resident decision matrix at a capacity of 2²⁵.
+
+### v0.2.0
+
+- Added the CUDA SDK, `NativeProblem` and a compilation cache for custom evaluators.
+
+### v0.1.0
+
+- Introduced CUDA-NSGA-III and CUDA-RVEA with a Python API and configurable PyTorch operators.
 
 ## Single-GPU population scaling
 
+The figures and headline measurements on this page come from the **v1.0.0** study.
 Each run used one RTX PRO 6000 Blackwell, **4,001 generations**, three
 objectives, 500 decision variables and seed 2887. Two algorithms, seven
 problems and twelve population sizes give **168 runs**. Each step on the
@@ -140,8 +161,8 @@ The standalone CUDA programs can run without Python or PyTorch.
 
 ## Installation
 
-[PyPI 1.0.0](https://pypi.org/project/cuda-moea/1.0.0/) provides the source distribution.
-The [GitHub Release](https://github.com/youben917/CUDA-MOEA/releases/tag/v1.0.0) also includes a prebuilt CPython 3.11
+[PyPI 1.0.1](https://pypi.org/project/cuda-moea/1.0.1/) provides the source distribution.
+The [GitHub Release](https://github.com/youben917/CUDA-MOEA/releases/tag/v1.0.1) also includes a prebuilt CPython 3.11
 wheel for Linux x86-64. Check that your Python, PyTorch and CUDA versions
 are compatible. If you only need the standalone DTLZ
 programs, follow the [CUDA-only build](tests/benchmark/scaling/README.md)
@@ -155,7 +176,7 @@ for other architectures.
 
 ```bash
 CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
-  python -m pip install cuda-moea==1.0.0 --no-build-isolation
+  python -m pip install cuda-moea==1.0.1 --no-build-isolation
 ```
 
 ### Install from a source checkout
@@ -188,7 +209,7 @@ For an editable development installation, replace `install .` with
 `install -e .`.
 
 Run `python -c "import cuda_moea as cm; print(cm.__version__)"` to verify
-that the installed version is `1.0.0`.
+that the installed version is `1.0.1`.
 
 ## Quick start
 
@@ -279,10 +300,10 @@ result = algorithm.run()
 | Reproduce the study | [Protocol and metrics](tests/benchmark/scaling/README.md) · [All measurements](tests/benchmark/scaling/results/README.md) |
 | Build and validate | [Development guide](docs/DEVELOPMENT.md) · [Evaluation guide](tests/evaluation/README.md) |
 
-## Upgrading to 1.0.0
+## Upgrading from 0.2.x
 
 `cm.NSGA3` and `cm.RVEA` continue to support custom operators and stepping
-one generation at a time. The new `cm.run_dtlz` returns a `DTLZResult` with
+one generation at a time. The `cm.run_dtlz` function returns a `DTLZResult` with
 file-backed final objectives, constraint violations and generation timings.
 
 - Rebuild native problem plugins with the updated SDK.

@@ -52,6 +52,7 @@ struct NSGA3EnvironmentSelector::Impl {
     IReferenceDirectionProvider* references = nullptr;
     bool initialized = false;
     bool prepared_once = false;
+    bool filled_by_first_front = false;
     DeviceBuffer<int> fronts;
     DeviceBuffer<int> scratch;
     DeviceBuffer<int> assigned_count;
@@ -221,6 +222,8 @@ void NSGA3EnvironmentSelector::prepare(
         impl_->parent_cv_quantized,
         stream);
 
+    // A reset or a change to parent constraints invalidates the hint.
+    impl_->filled_by_first_front = false;
     rank_implicit_fronts(
         cv, population.objectives, impl_->fronts.data(), impl_->scratch.data(),
         impl_->assigned_count.data(), m, n, n, pool, stream);
@@ -281,7 +284,8 @@ void NSGA3EnvironmentSelector::select(
     const int max_front = rank_implicit_fronts(
         cv, impl_->mixed_objectives.data(), impl_->mixed_fronts.data(),
         impl_->scratch.data(), impl_->assigned_count.data(), m, mixed_n, n,
-        pool, stream);
+        pool, stream, nsga3::merge_front_index(m, mixed_n, impl_->filled_by_first_front));
+    impl_->filled_by_first_front = max_front == 0;
 
     const bool packed = mixed_n >= 128;
     const NumNDSData sizes = packed

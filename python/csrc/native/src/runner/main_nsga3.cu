@@ -112,9 +112,10 @@ CliConfig parse_cli(
         } else if (arg == "--ndsort") {
             const std::string mode = require_value("--ndsort");
             if (mode == "tree") cfg.sort_mode = nsga3::SortMode::Tree;
+            else if (mode == "owim") cfg.sort_mode = nsga3::SortMode::Owim;
             else if (mode == "unified") cfg.sort_mode = nsga3::SortMode::Unified;
             else if (mode == "legacy") cfg.sort_mode = nsga3::SortMode::Legacy;
-            else throw std::invalid_argument("--ndsort expects unified, tree or legacy");
+            else throw std::invalid_argument("--ndsort expects tree, owim, unified or legacy");
         } else if (arg == "--low-memory") {
             cfg.low_memory = true;
         } else if (arg == "--enable_h_save") {
@@ -246,6 +247,7 @@ int main(
     );
 
     const char* mode = cfg.sort_mode == nsga3::SortMode::Unified ? "unified" :
+                       cfg.sort_mode == nsga3::SortMode::Owim ? "owim" :
                        cfg.sort_mode == nsga3::SortMode::Tree ? "tree" : "legacy";
     std::cout << "NSGA-III non-dominated sorting: " << mode << '\n';
     // ===== Run NSGA-III =====

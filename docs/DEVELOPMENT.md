@@ -55,6 +55,23 @@ without Python. In a package build, the same two runners live under
 `cuda_moea/bin` alongside the SDK and load the shared core from `../lib`.
 Rebuild custom native problem plugins after changing the SDK.
 
+For CUDA-NSGA-III, the default `--ndsort tree` chooses the index for each
+parent–offspring merge. Let N be the parent population size. With two objectives,
+the runner tries OWIM when N ≤ 8,192 and the previous first front filled all
+survivor slots. With three objectives it tries OWIM up to N = 32,768, or
+N = 65,536 when the previous first front filled all slots. Larger low-dimensional
+cases use specialized trees. With four or more objectives it tries OWIM at
+every size. Each merge recomputes the ranks.
+
+To compare OWIM with the default, run the same command with and without
+`--ndsort owim`. This option gives interval masks priority for two or more
+objectives. Both modes retain an exact fallback when the index cannot make
+progress or its workspace is unavailable.
+
+```bash
+./build/cuda_nsga3 --problem DTLZ2 --M 3 --D 500 --N 65536 --N_iter 10 --ndsort owim
+```
+
 ## Normal validation loop
 
 Compile Python sources without importing the native extension:
@@ -95,7 +112,7 @@ correct:
 
 ```bash
 python -m pip wheel . --no-build-isolation --no-deps --wheel-dir dist
-python -m zipfile -l dist/cuda_moea-1.0.0-*.whl
+python -m zipfile -l dist/cuda_moea-1.0.1-*.whl
 ```
 
 Build the source distribution the same way the release workflow

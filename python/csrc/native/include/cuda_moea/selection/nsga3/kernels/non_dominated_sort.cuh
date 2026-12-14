@@ -16,7 +16,19 @@ bool ndsort_propagation_requested();
 
 // Hierarchical queries a live dominance index in every dimension.
 // Adaptive retains the earlier 2D prefix and 3D grid for comparisons.
-enum class FrontIndex { Hierarchical, Adaptive };
+// Owim bypasses both low-dimensional specializations for m >= 2. Rejected
+// or memory-limited mask indices still use the general exact point tree.
+enum class FrontIndex { Hierarchical, Adaptive, Owim };
+
+namespace nsga3 {
+// Both the standalone runner and the composable selector use the last
+// merged cutoff as a hint. The current fronts are always recomputed.
+inline constexpr FrontIndex merge_front_index(int m, int rows, bool filled_by_first_front) {
+    if (m == 2 && filled_by_first_front && rows <= (1 << 14)) return FrontIndex::Owim;
+    if (m == 3 && rows <= (filled_by_first_front ? 1 << 17 : 1 << 16)) return FrontIndex::Owim;
+    return FrontIndex::Hierarchical;
+}
+} // namespace nsga3
 
 // Return the zero-based cutoff covering at least needed rows (1..n).
 // Write every member of the cutoff front, -1 above it and the number of

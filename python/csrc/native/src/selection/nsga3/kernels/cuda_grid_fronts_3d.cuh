@@ -8,6 +8,7 @@ namespace ordered_3d {
 
 constexpr int sample_count = 32768;
 constexpr int compact_side = 128;
+constexpr int packed_side = 1024;
 
 // For a sparse directory the smaller interval index is cheaper to build.
 inline bool worth_building(int n) { return n > 2 * compact_side * compact_side; }
@@ -30,6 +31,15 @@ __global__ void sample(const float* fv, float* values, int n) {
     values[sample_count + i] = fv[2 * size_t(n) + j];
 }
 
+// A large grid reuses the same pivots in thousands of key-building CTAs.
+// Gather them once into the idle alternate ID buffer before the pair sort.
+template<int side>
+__global__ void pack_cuts(const float* sorted, float* packed) {
+    static_assert(sample_count % side == 0 && 2 * side % block == 0);
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    packed[i] = sorted[i * (sample_count / side)];
+}
+
 template<int side>
 __device__ int bin(float x, const float* values) {
     int b = 0;
@@ -43,9 +53,9 @@ template<int side, bool compact>
 __global__ void make_keys(const float* cv, const float* fv, const float* sorted,
                           ull* keys, int* ids, int* bad, int n) {
     __shared__ float cuts[2 * side];
-    // The block sampler returns all three axes. The large sampler has
-    // already packed axes 0 and 2 next to each other.
-    constexpr int samples = compact ? front_zero_3d::bin_count : sample_count;
+    // The block sampler returns all three axes. The large sampler stores
+    // axes 0 and 2 consecutively, with just the pivots for the widest grid.
+    constexpr int samples = compact ? front_zero_3d::bin_count : (side == packed_side ? side : sample_count);
     static_assert(samples % side == 0);
     #pragma unroll
     for (int k = threadIdx.x; k < 2 * side; k += block) {
@@ -303,6 +313,11 @@ int rank_ordered(const float* cv, const float* fv, int* fronts, int* scratch, in
         for (int offset : {0, sample_count})
             CUDA_CHECK(cub::DeviceRadixSort::SortKeys(temp, bytes, values + offset, cuts + offset,
                                                       sample_count, 0, 32, stream));
+        if constexpr (side == packed_side) {
+            auto* packed = reinterpret_cast<float*>(ids.Alternate());
+            pack_cuts<side><<<2 * side / block, block, 0, stream>>>(cuts, packed);
+            cuts = packed;
+        }
     }
     int* bounds;
     CUDA_CHECK(cudaMallocFromPoolAsync(&bounds, 2 * cells * sizeof(int) + sizeof(front_iteration::Window), pool, stream));
@@ -358,7 +373,7 @@ inline int rank(const float* cv, const float* fv, int* fronts, int* scratch, int
     if (n <= (1 << 17))
         return rank_ordered<Tree, compact_side, true>(cv, fv, fronts, scratch, assigned, n, needed, pool, stream);
     const auto solve = n <= (1 << 19) ? rank_ordered<Tree, 128> : n <= (1 << 21) ? rank_ordered<Tree, 256> :
-                       n <= (1 << 23) ? rank_ordered<Tree, 512> : rank_ordered<Tree, 1024>;
+                       n <= (1 << 23) ? rank_ordered<Tree, 512> : rank_ordered<Tree, packed_side>;
     return solve(cv, fv, fronts, scratch, assigned, n, needed, pool, stream);
 }
 

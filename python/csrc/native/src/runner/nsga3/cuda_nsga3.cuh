@@ -4,7 +4,7 @@ namespace survivor_gather { struct RowMap; }
 namespace nsga3 {
 struct OffspringReplay;
 struct FrontSorter;
-enum class SortMode { Unified, Tree, Legacy };
+enum class SortMode { Unified, Tree, Legacy, Owim };
 inline constexpr SortMode default_sort_mode = SortMode::Tree;
 }
 

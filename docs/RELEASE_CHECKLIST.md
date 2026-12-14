@@ -12,6 +12,11 @@ procedure.
 
 ## Metadata and source
 
+- [ ] For every update, describe user-visible changes in both the
+      [English changelog](../README.md#changelog) and the
+      [Chinese changelog](../README.zh-CN.md#更新日志). Preserve older entries.
+      At release time, put the new `### vX.Y.Z` entry first in both files
+      and run `python -m unittest discover -s tests/python -p test_release_notes.py`.
 - [ ] Confirm that `pyproject.toml`, `CMakeLists.txt`, and
       `python/cuda_moea/__init__.py` use the same release version.
 - [ ] Confirm the project name, description, Python requirement, and dependency
@@ -35,7 +40,7 @@ procedure.
 - [ ] Build the wheel and inspect its file list.
 - [ ] Build and inspect the source archive. Build a wheel from the archive.
 - [ ] Verify that both `bin/cuda_*` programs can load the packaged CUDA core.
-- [ ] Run the native association, degenerate-front and Philox checks, then the CPU quality-metric tests.
+- [ ] Run the native association, degenerate-front, OWIM and Philox checks, then the CPU quality-metric tests.
 - [ ] Install each artifact in a clean environment and repeat the quick start.
 
 ## Documentation and benchmarks

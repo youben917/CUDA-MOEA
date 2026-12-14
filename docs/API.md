@@ -24,7 +24,7 @@ CLI, cache controls, precompiled libraries and evaluation benchmark API.
 
 ## 2. Installation and import
 
-Build 1.0.0 from the repository root in an environment with CUDA-enabled
+Build 1.0.1 from the repository root in an environment with CUDA-enabled
 PyTorch. See [requirements](../README.md#requirements) for the toolchain
 and [installation](../README.md#installation) for GPU architecture settings.
 
@@ -38,7 +38,7 @@ Replace both architecture values for the target GPU. Then import the package:
 ```python
 import cuda_moea as cm
 
-print(cm.__version__)  # 1.0.0
+print(cm.__version__)  # 1.0.1
 ```
 
 ## 3. Minimal example

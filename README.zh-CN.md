@@ -17,16 +17,38 @@
 
 **运行速度**　在 DTLZ2 上，种群容量为 **1,048,576** 时，NSGA-III 和 RVEA 平均每代分别耗时 **6.13 ms** 和 **4.11 ms**。将容量增至原来的 **32 倍（2²⁵）**，两者平均每代分别耗时 **248.04 ms** 和 **166.49 ms**。
 
-![Version](https://img.shields.io/badge/version-1.0.0-blue)
+![Version](https://img.shields.io/badge/version-1.0.1-blue)
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.9-blue)
 ![PyTorch](https://img.shields.io/badge/pytorch-%E2%89%A52.1-orange)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-CUDA-MOEA 1.0.0 是首个稳定版。标准 DTLZ1–7 实验可以从 Python 调用 `cm.run_dtlz`，也可以独立运行 CUDA 程序。自定义问题可用 `cm.NSGA3` 和 `cm.RVEA` 组合 PyTorch 算子及[原生 CUDA 问题](docs/NATIVE_PROBLEMS.zh-CN.md)。
+标准 DTLZ1–7 实验可以从 Python 调用 `cm.run_dtlz`，也可以独立运行 CUDA 程序。自定义问题可用 `cm.NSGA3` 和 `cm.RVEA` 组合 PyTorch 算子及[原生 CUDA 问题](docs/NATIVE_PROBLEMS.zh-CN.md)。
 
-[安装](#安装) · [快速开始](#快速开始) · [完整数值表](tests/benchmark/scaling/results/README.md) · [复现实验](tests/benchmark/scaling/README.zh-CN.md)
+[更新日志](#更新日志) · [安装](#安装) · [快速开始](#快速开始) · [完整数值表](tests/benchmark/scaling/results/README.md) · [复现实验](tests/benchmark/scaling/README.zh-CN.md)
+
+## 更新日志
+
+### v1.0.1
+
+- CUDA-NSGA-III 对每个索引目标最多采样 1,024 个值，估计 128 个分箱的边界。大规模排序时，若整页候选都不可能支配当前个体，就直接跳过这一页。
+- 双目标和三目标问题会在区间掩码（OWIM）和专用树之间自动选择。独立程序新增 [`--ndsort owim`](docs/DEVELOPMENT.zh-CN.md#独立-cuda-程序)，可在两个及以上目标下优先使用区间掩码。
+- 索引复用临时显存，每次查询最多缓存 16 个目标值。精确支配判断仍以 FP32 覆盖全部目标。Python 接口和 CUDA-RVEA 保持不变。
+
+### v1.0.0
+
+- 首个稳定版提供 `cm.run_dtlz` 和独立 CUDA 程序。两种算法均可只保留一份常驻决策矩阵，支持 2²⁵ 的种群容量。
+
+### v0.2.0
+
+- 提供 CUDA SDK、`NativeProblem` 和自定义评估器的编译缓存。
+
+### v0.1.0
+
+- 首次提供 CUDA-NSGA-III、CUDA-RVEA、Python 接口和可配置的 PyTorch 算子。
 
 ## 单卡种群扩展实验
+
+本页开头的实测数据与下列图表均来自 **v1.0.0** 的单卡实验。
 
 在每张 RTX PRO 6000 Blackwell 上独立运行一个任务。**每组 4,001 代**，3 个目标、500 个决策变量，固定种子 2887。两种算法各跑 7 个问题和 12 档种群容量，共 **168 组**。横轴每向右一档，容量翻倍，从 16,384 增至 33,554,432。
 
@@ -93,7 +115,7 @@ IGD 越小，解析前沿的 131,072 个参考点到最终非支配解集的平�
 
 ## 安装
 
-[PyPI 1.0.0](https://pypi.org/project/cuda-moea/1.0.0/) 提供源码包。[GitHub Release](https://github.com/youben917/CUDA-MOEA/releases/tag/v1.0.0) 另附 CPython 3.11、Linux x86-64 的预编译 wheel，请先确认 Python、PyTorch 和 CUDA 兼容。只运行原生 DTLZ 程序时，可以跳过 PyTorch，直接按[独立编译说明](tests/benchmark/scaling/README.zh-CN.md)操作。
+[PyPI 1.0.1](https://pypi.org/project/cuda-moea/1.0.1/) 提供源码包。[GitHub Release](https://github.com/youben917/CUDA-MOEA/releases/tag/v1.0.1) 另附 CPython 3.11、Linux x86-64 的预编译 wheel，请先确认 Python、PyTorch 和 CUDA 兼容。只运行原生 DTLZ 程序时，可以跳过 PyTorch，直接按[独立编译说明](tests/benchmark/scaling/README.zh-CN.md)操作。
 
 ### 从 PyPI 安装
 
@@ -101,7 +123,7 @@ IGD 越小，解析前沿的 131,072 个参考点到最终非支配解集的平�
 
 ```bash
 CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
-  python -m pip install cuda-moea==1.0.0 --no-build-isolation
+  python -m pip install cuda-moea==1.0.1 --no-build-isolation
 ```
 
 ### 从源码安装
@@ -128,7 +150,7 @@ H100 或 H200 对应 `CMAKE_CUDA_ARCHITECTURES=90`、`TORCH_CUDA_ARCH_LIST=9.0`�
 
 开发模式安装请将 `install .` 替换为 `install -e .`。
 
-安装后运行 `python -c "import cuda_moea as cm; print(cm.__version__)"`，确认返回 `1.0.0`。
+安装后运行 `python -c "import cuda_moea as cm; print(cm.__version__)"`，确认返回 `1.0.1`。
 
 ## 快速开始
 
@@ -213,7 +235,7 @@ result = algorithm.run()
 | 复现实验 | [测试流程与指标](tests/benchmark/scaling/README.zh-CN.md) · [完整数值表](tests/benchmark/scaling/results/README.md) |
 | 构建与验证 | [开发指南](docs/DEVELOPMENT.zh-CN.md) · [评估指南](tests/evaluation/README.md) |
 
-## 升级到 1.0.0
+## 从 0.2.x 升级
 
 `cm.NSGA3` 和 `cm.RVEA` 继续支持自定义算子和逐代执行。`cm.run_dtlz` 返回 `DTLZResult`，可从磁盘读取最终目标值、约束违反度和逐代耗时。
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(cuda_moea VERSION 1.0.0 LANGUAGES CXX CUDA)
+project(cuda_moea VERSION 1.0.1 LANGUAGES CXX CUDA)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -183,7 +183,7 @@ endif()
 option(CUDA_MOEA_BUILD_TESTS "Build native GPU correctness checks" OFF)
 if(CUDA_MOEA_BUILD_TESTS)
     enable_testing()
-    foreach(test IN ITEMS adapted_association degenerate_fronts random_stride)
+    foreach(test IN ITEMS adapted_association degenerate_fronts owim_fronts random_stride)
         add_executable(test_${test} tests/native/test_${test}.cu)
         target_include_directories(test_${test} PRIVATE "${CUDA_MOEA_NATIVE_ROOT}/include")
         target_link_libraries(test_${test} PRIVATE cuda_moea_native CUDA::cudart)

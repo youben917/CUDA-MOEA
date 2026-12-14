@@ -14,14 +14,27 @@ __device__ __forceinline__ int dimension(int k, int m) {
     return k % 2 == 0 ? k / 2 : m - 1 - k / 2;
 }
 
+// Sort more observations without enlarging the 128-slot cut table. CUB
+// returns consecutive keys to each thread. Emit every S/128-th order
+// statistic, including the sample maximum in the unused final slot.
+template<int Threads = 128, int Items = 1>
 static __global__ void sample_values(const float* fv, unsigned* cuts, int n, int m) {
-    using Sort = cub::BlockRadixSort<unsigned, 128, 1>;
+    constexpr int slots = pivots + 1;
+    constexpr int samples = Threads * Items;
+    static_assert(Threads % slots == 0 && Items > 0);
+    using Sort = cub::BlockRadixSort<unsigned, Threads, Items>;
     __shared__ typename Sort::TempStorage storage;
-    const int i = threadIdx.x;
-    const int row = dimension(blockIdx.x, m);
-    unsigned key[1] = {front_zero_3d::ordered_key(fv[size_t(row) * n + (size_t(i) * n / 128)])};
+    const float* row = fv + size_t(dimension(blockIdx.x, m)) * n;
+    unsigned key[Items];
+    #pragma unroll
+    for (int j = 0; j < Items; ++j) {
+        const int i = threadIdx.x * Items + j;
+        key[j] = front_zero_3d::ordered_key(row[size_t(i) * n / samples]);
+    }
     Sort(storage).Sort(key);
-    cuts[blockIdx.x * 128 + i] = key[0];
+    constexpr int group = Threads / slots;
+    if ((threadIdx.x + 1) % group == 0)
+        cuts[blockIdx.x * slots + threadIdx.x / group] = key[Items - 1];
 }
 
 __device__ __forceinline__ unsigned char quantile_code(unsigned key, const unsigned* split) {
@@ -48,9 +61,11 @@ static __global__ void encode(const float* cv, const float* fv, const unsigned* 
 // The extra column prevents bank conflicts between adjacent groups of bins.
 // The graph baseline needs both strict and weak bounds. A coarser
 // inclusive table needs only the upper bound and rechecks every hit.
-template<int Levels = bins, bool Inclusive = false>
+// Its last row is all ones and can be implicit to make room for a directory.
+template<int Levels = bins, bool Inclusive = false, int Stored = Levels>
 static __global__ void build_masks(const unsigned char* codes, unsigned* table, int n) {
     static_assert(bins % Levels == 0 && Levels % 16 == 0);
+    static_assert(Stored == Levels || (Inclusive && Stored == Levels - 1));
     constexpr int steps = Levels / 16;
     __shared__ unsigned histogram[Levels][17];
     __shared__ unsigned summary[16][16];
@@ -83,13 +98,15 @@ static __global__ void build_masks(const unsigned char* codes, unsigned* table, 
     #pragma unroll
     for (int j = 0; j < steps; ++j) {
         const int row = group * steps + j + int(!Inclusive);
-        if (row < Levels) table[size_t(k * Levels + row) * words + word] = prior | prefix[j];
+        if (row < Stored) table[size_t(k * Stored + row) * words + word] = prior | prefix[j];
     }
 }
 
-__device__ __forceinline__ bool dominates(const float* fv, int a, int b, int n, int m) {
-    bool strict = false;
-    for (int k = 0; k < m; ++k) {
+// A cached prefix can already establish strict improvement. The caller
+// must have checked every earlier axis for weak dominance before resuming.
+template<int Begin = 0>
+__device__ __forceinline__ bool dominates(const float* fv, int a, int b, int n, int m, bool strict = false) {
+    for (int k = Begin; k < m; ++k) {
         const size_t base = size_t(dimension(k, m)) * n;
         const float x = fv[base + a], y = fv[base + b];
         if (!(x <= y)) return false;
@@ -207,7 +224,7 @@ inline int rank(const float* cv, const float* fv, int* fronts, unsigned* graph,
     CUDA_CHECK(cudaMemsetAsync(scratch, 0, (words * 2 + 1) * sizeof(int), stream));
     CUDA_CHECK(cudaMemsetAsync(edges, 0, sizeof(ll), stream));
     CUDA_CHECK(cudaMemsetAsync(assigned, 0, sizeof(int), stream));
-    sample_values<<<k, 128, 0, stream>>>(fv, table, n, m);
+    sample_values<128, 1><<<k, 128, 0, stream>>>(fv, table, n, m);
     encode<<<dim3(n / 256, k), 256, 0, stream>>>(cv, fv, table, codes, invalid, n, m);
     build_masks<<<dim3(n / 512, k), 256, 0, stream>>>(codes, table, n);
     const int blocks = n / 4;

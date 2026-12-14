@@ -625,10 +625,11 @@ inline int rank_points(const float* cv, const float* fv, int* fronts, int* scrat
 // three axes they also avoid the poor selectivity of a 3D projection.
 // A deeper low-dimensional tree uses compact point minima instead.
 inline int rank_general(const float* cv, const float* fv, int* fronts, int* scratch, int* assigned,
-                        int m, int n, int needed, cudaMemPool_t pool, cudaStream_t stream) {
+                        int m, int n, int needed, cudaMemPool_t pool, cudaStream_t stream,
+                        bool prefer_masks = false) {
     constexpr int page_rows = WS * WS;
     constexpr int direct_pages = 128;
-    if (m > 3 || (m >= 2 && n <= direct_pages * page_rows)) {
+    if (m > 3 || (m >= 2 && (prefer_masks || n <= direct_pages * page_rows))) {
         const int cutoff = intervals::rank(cv, fv, scratch, fronts, assigned, m, n, needed, pool, stream);
         if (cutoff >= 0) return cutoff;
     }
