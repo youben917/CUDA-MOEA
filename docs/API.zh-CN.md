@@ -41,7 +41,7 @@ PyTorch、CUDA Toolkit 和宿主编译器必须 ABI 兼容。建议在目标 PyT
 
 ### 2.2 从源码安装
 
-在已安装 CUDA 版 PyTorch 的环境中，从仓库根目录构建 1.0.1。请根据目标 GPU 修改[架构参数](../README.zh-CN.md#安装)。
+在已安装 CUDA 版 PyTorch 的环境中，从仓库根目录构建 1.0.2。请根据目标 GPU 修改[架构参数](../README.zh-CN.md#安装)。
 
 ```bash
 CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
@@ -63,7 +63,7 @@ CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
 ```python
 import cuda_moea as cm
 
-print(cm.__version__)  # 1.0.1
+print(cm.__version__)  # 1.0.2
 ```
 
 ## 3. 最小示例

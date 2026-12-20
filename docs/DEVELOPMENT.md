@@ -24,7 +24,7 @@ Validate backend changes through the Python API and `tests/python/`.
 
 ## Toolchain
 
-The build metadata requires Python 3.9+, setuptools 68+, CMake 3.24+, and
+The build metadata requires Python 3.9+, setuptools 77.0.3+, CMake 3.24+, and
 PyTorch 2.1+. Native compilation also requires the CUDA Toolkit, OpenMP, and a
 host compiler compatible with the selected PyTorch/CUDA combination. C++17 and
 CUDA C++17 are enabled by the root CMake project.
@@ -112,7 +112,7 @@ correct:
 
 ```bash
 python -m pip wheel . --no-build-isolation --no-deps --wheel-dir dist
-python -m zipfile -l dist/cuda_moea-1.0.1-*.whl
+python -m zipfile -l dist/cuda_moea-1.0.2-*.whl
 ```
 
 Build the source distribution the same way the release workflow

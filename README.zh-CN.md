@@ -17,16 +17,27 @@
 
 **运行速度**　在 DTLZ2 上，种群容量为 **1,048,576** 时，NSGA-III 和 RVEA 平均每代分别耗时 **6.13 ms** 和 **4.11 ms**。将容量增至原来的 **32 倍（2²⁵）**，两者平均每代分别耗时 **248.04 ms** 和 **166.49 ms**。
 
-![Version](https://img.shields.io/badge/version-1.0.1-blue)
+![Version](https://img.shields.io/badge/version-1.0.2-blue)
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.9-blue)
 ![PyTorch](https://img.shields.io/badge/pytorch-%E2%89%A52.1-orange)
-![License](https://img.shields.io/badge/license-MIT-green)
+[![MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+> **CUDA-MOEA 强烈谴责 Anthropic 在 AI 研究上实行双重标准。**
+>
+> Anthropic 在 [2026 年 12 月 18 日的公告](https://www.anthropic.com/news/expanding-safeguards-ai-research)中表示，下一代 Opus 将默认拦截有关大语言模型预训练研究的请求，无论模型规模大小。与此同时，[其内部研究模型不受这些限制](https://the-decoder.com/anthropic-to-block-claude-users-from-ai-pretraining-research-while-exempting-its-own-labs/)。
+>
+> 我们公开 CUDA 代码和基准数据，是为了让独立研究者能够复现、质疑并改进我们的成果。Anthropic 为自己的实验室保留研究能力，却连外部研究者用新模型辅助小规模预训练实验也要限制。我们认为这种做法极其恶劣，令人不齿。这正是 CUDA-MOEA 从 v1.0.2 起采用 [MITNC-1.0](LICENSE) 的原因。
 
 标准 DTLZ1–7 实验可以从 Python 调用 `cm.run_dtlz`，也可以独立运行 CUDA 程序。自定义问题可用 `cm.NSGA3` 和 `cm.RVEA` 组合 PyTorch 算子及[原生 CUDA 问题](docs/NATIVE_PROBLEMS.zh-CN.md)。
 
 [更新日志](#更新日志) · [安装](#安装) · [快速开始](#快速开始) · [完整数值表](tests/benchmark/scaling/results/README.md) · [复现实验](tests/benchmark/scaling/README.zh-CN.md)
 
 ## 更新日志
+
+### v1.0.2
+
+- 项目许可从 MIT 改为 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。新许可不向 Anthropic 及第 2 节定义的其他排除对象授予权利。历史版本保留原许可。
+- 为支持新的许可元数据，从源码构建 Python 包需要 setuptools 77.0.3 或更高版本。CUDA 算法和 Python 接口保持不变。
 
 ### v1.0.1
 
@@ -107,6 +118,7 @@ IGD 越小，解析前沿的 131,072 个参考点到最终非支配解集的平�
 - 支持 CUDA 的 PyTorch 2.1 或更高版本
 - CUDA Toolkit（推荐 12.8 或更高版本）
 - CMake 3.24 或更高版本
+- 从源码构建 Python 包还需要 setuptools 77.0.3 或更高版本和 wheel
 - 与所选 PyTorch/CUDA 工具链兼容的宿主编译器
 - OpenMP
 - 该工具链支持的 NVIDIA GPU
@@ -115,20 +127,20 @@ IGD 越小，解析前沿的 131,072 个参考点到最终非支配解集的平�
 
 ## 安装
 
-[PyPI 1.0.1](https://pypi.org/project/cuda-moea/1.0.1/) 提供源码包。[GitHub Release](https://github.com/youben917/CUDA-MOEA/releases/tag/v1.0.1) 另附 CPython 3.11、Linux x86-64 的预编译 wheel，请先确认 Python、PyTorch 和 CUDA 兼容。只运行原生 DTLZ 程序时，可以跳过 PyTorch，直接按[独立编译说明](tests/benchmark/scaling/README.zh-CN.md)操作。
+[PyPI 1.0.2](https://pypi.org/project/cuda-moea/1.0.2/) 提供源码包。[GitHub Release](https://github.com/youben917/CUDA-MOEA/releases/tag/v1.0.2) 另附 CPython 3.11、Linux x86-64 的预编译 wheel，请先确认 Python、PyTorch 和 CUDA 兼容。只运行原生 DTLZ 程序时，可以跳过 PyTorch，直接按[独立编译说明](tests/benchmark/scaling/README.zh-CN.md)操作。
 
 ### 从 PyPI 安装
 
-在已装好 CUDA 版 PyTorch、CMake、setuptools 和 wheel 的环境中执行。下面以计算能力 8.9 为例，其他 GPU 的取值见下表。
+在已装好 CUDA 版 PyTorch、CMake、setuptools（≥ 77.0.3）和 wheel 的环境中执行。下面以计算能力 8.9 为例，其他 GPU 的取值见下表。
 
 ```bash
 CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
-  python -m pip install cuda-moea==1.0.1 --no-build-isolation
+  python -m pip install cuda-moea==1.0.2 --no-build-isolation
 ```
 
 ### 从源码安装
 
-在仓库根目录、已安装 CUDA 版 PyTorch 的环境中执行：
+请在已安装 CUDA 版 PyTorch、CMake、setuptools（≥ 77.0.3）和 wheel 的环境中，从仓库根目录执行以下命令。
 
 ```bash
 CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
@@ -150,7 +162,7 @@ H100 或 H200 对应 `CMAKE_CUDA_ARCHITECTURES=90`、`TORCH_CUDA_ARCH_LIST=9.0`�
 
 开发模式安装请将 `install .` 替换为 `install -e .`。
 
-安装后运行 `python -c "import cuda_moea as cm; print(cm.__version__)"`，确认返回 `1.0.1`。
+安装后运行 `python -c "import cuda_moea as cm; print(cm.__version__)"`，确认返回 `1.0.2`。
 
 ## 快速开始
 
@@ -251,4 +263,6 @@ python -m unittest discover -s tests/python -v
 
 ## 许可证
 
-CUDA-MOEA 基于 [MIT License](LICENSE) 开源。
+从 v1.0.2 起，CUDA-MOEA 采用 [MIT + NO CLAUDE 许可证（MITNC-1.0）](LICENSE)，源码可用。第 2 节排除了 Anthropic 及其中定义的其他主体。再分发时须保留规定的声明，衍生作品也须遵守第 2 节。独立用户使用工具等具体条款见[许可全文](LICENSE)。
+
+CUDA-MOEA [v1.0.1](https://github.com/youben917/CUDA-MOEA/blob/v1.0.1/LICENSE) 及此前的发布版本仍适用 MIT 许可。

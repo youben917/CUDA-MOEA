@@ -21,7 +21,7 @@
 
 ## 开发安装
 
-先激活已经安装 CUDA 版 PyTorch 的 Python 环境，再执行：
+在已安装 CUDA 版 PyTorch 和 setuptools 77.0.3 或更高版本的 Python 环境中执行以下命令。
 
 ```bash
 CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
