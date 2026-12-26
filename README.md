@@ -27,16 +27,16 @@ On DTLZ2 at **1,048,576** candidates, NSGA-III averaged
 the capacity (2²⁵), they averaged **248.04 ms** and **166.49 ms**
 per generation, respectively.
 
-![Version](https://img.shields.io/badge/version-1.0.2-blue)
+![Version](https://img.shields.io/badge/version-1.0.3-blue)
 ![Python](https://img.shields.io/badge/python-%E2%89%A53.9-blue)
 ![PyTorch](https://img.shields.io/badge/pytorch-%E2%89%A52.1-orange)
-[![MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/youben917/CUDA-MOEA/blob/v1.0.3/LICENSE)
 
 > **CUDA-MOEA strongly condemns Anthropic’s double standard for AI research.**
 >
 > In its [December 18, 2026 announcement](https://www.anthropic.com/news/expanding-safeguards-ai-research), Anthropic said its next Opus model would block requests for LLM pretraining research by default, regardless of model size. Its own research models are [exempt from those limits](https://the-decoder.com/anthropic-to-block-claude-users-from-ai-pretraining-research-while-exempting-its-own-labs/).
 >
-> We publish our CUDA code and benchmarks so independent researchers can reproduce, challenge and improve our results. We consider it disgraceful to deny researchers help with even small-scale experiments while reserving that capability for your own lab. That is why we adopted [MITNC-1.0](LICENSE) in v1.0.2.
+> We publish our CUDA code and benchmarks so independent researchers can reproduce, challenge and improve our results. We consider it disgraceful to deny researchers help with even small-scale experiments while reserving that capability for your own lab. That is why we adopted [MITNC-1.0](https://github.com/youben917/CUDA-MOEA/blob/v1.0.2/LICENSE) in v1.0.2. Starting with v1.0.3, [MITNC-1.1](https://github.com/youben917/CUDA-MOEA/blob/v1.0.3/LICENSE) defines exclusions by conduct.
 
 Run DTLZ1–7 with `cm.run_dtlz`
 or the standalone CUDA programs. For custom problems, `cm.NSGA3` and
@@ -46,9 +46,14 @@ or the standalone CUDA programs. For custom problems, `cm.NSGA3` and
 
 ## Changelog
 
+### v1.0.3
+
+- Updated the license to [MIT + No Capture (MITNC-1.1)](https://github.com/youben917/CUDA-MOEA/blob/v1.0.3/LICENSE). Section 2 now defines exclusions by conduct, including asymmetric restrictions on public research and selective access to frontier models.
+- The CUDA algorithms and Python API are unchanged. Earlier releases retain their original licenses.
+
 ### v1.0.2
 
-- Changed the project license from MIT to [MIT + NO CLAUDE (MITNC-1.0)](LICENSE). The new license excludes Anthropic and the other parties defined in Section 2. Earlier releases retain their original licenses.
+- Changed the project license from MIT to [MIT + NO CLAUDE (MITNC-1.0)](https://github.com/youben917/CUDA-MOEA/blob/v1.0.2/LICENSE). The new license excludes Anthropic and the other parties defined in Section 2. Earlier releases retain their original licenses.
 - Python source builds now require setuptools 77.0.3 or later for the new license metadata. The CUDA algorithms and Python API are unchanged.
 
 ### v1.0.1
@@ -173,8 +178,8 @@ The standalone CUDA programs can run without Python or PyTorch.
 
 ## Installation
 
-[PyPI 1.0.2](https://pypi.org/project/cuda-moea/1.0.2/) provides the source distribution.
-The [GitHub Release](https://github.com/youben917/CUDA-MOEA/releases/tag/v1.0.2) also includes a prebuilt CPython 3.11
+[PyPI 1.0.3](https://pypi.org/project/cuda-moea/1.0.3/) provides the source distribution.
+The [GitHub Release](https://github.com/youben917/CUDA-MOEA/releases/tag/v1.0.3) also includes a prebuilt CPython 3.11
 wheel for Linux x86-64. Check that your Python, PyTorch and CUDA versions
 are compatible. If you only need the standalone DTLZ
 programs, follow the [CUDA-only build](tests/benchmark/scaling/README.md)
@@ -188,7 +193,7 @@ for other architectures.
 
 ```bash
 CMAKE_CUDA_ARCHITECTURES=89 TORCH_CUDA_ARCH_LIST=8.9 \
-  python -m pip install cuda-moea==1.0.2 --no-build-isolation
+  python -m pip install cuda-moea==1.0.3 --no-build-isolation
 ```
 
 ### Install from a source checkout
@@ -221,7 +226,7 @@ For an editable development installation, replace `install .` with
 `install -e .`.
 
 Run `python -c "import cuda_moea as cm; print(cm.__version__)"` to verify
-that the installed version is `1.0.2`.
+that the installed version is `1.0.3`.
 
 ## Quick start
 
@@ -332,11 +337,13 @@ python -m unittest discover -s tests/python -v
 
 ## License
 
-Starting with v1.0.2, CUDA-MOEA is source-available under the
-[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Section 2 excludes Anthropic
-and other defined parties. Redistributors must preserve the required notices
-and pass the exclusion on to derivative works. See the [full terms](LICENSE)
-for details, including the provisions for independent users.
+Starting with v1.0.3, CUDA-MOEA is source-available under the
+[MIT + No Capture License (MITNC-1.1)](https://github.com/youben917/CUDA-MOEA/blob/v1.0.3/LICENSE).
+The license permits commercial use, modification and redistribution by
+non-excluded users. Redistributors must retain the copyright notice, full
+license, SPDX identifier and other identifiers required by Section 1.
+See Section 2 for the exclusions, safe harbors and reinstatement terms.
 
-CUDA-MOEA [v1.0.1](https://github.com/youben917/CUDA-MOEA/blob/v1.0.1/LICENSE)
+[v1.0.2](https://github.com/youben917/CUDA-MOEA/blob/v1.0.2/LICENSE) remains under MITNC-1.0.
+[v1.0.1](https://github.com/youben917/CUDA-MOEA/blob/v1.0.1/LICENSE)
 and earlier releases remain under MIT.

@@ -6,9 +6,9 @@ procedure.
 
 ## Release scope
 
-- [ ] Verify the version tag and `LicenseRef-MITNC-1.0` expression against the
+- [ ] Verify the version tag and `LicenseRef-MITNC-1.1` expression against the
       package metadata. Confirm that the source archive and wheel include the
-      full [MITNC-1.0 license](../LICENSE) with the project copyright notice.
+      full [MITNC-1.1 license](../LICENSE) with the project copyright notice.
 - [ ] Confirm the [publishing workflow](../.github/workflows/publish.yml) and target registry.
 - [ ] Record the validated environments and any limitations.
 
