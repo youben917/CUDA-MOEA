@@ -42,7 +42,7 @@ Run DTLZ1–7 with `cm.run_dtlz`
 or the standalone CUDA programs. For custom problems, `cm.NSGA3` and
 `cm.RVEA` combine PyTorch operators with [native CUDA problems](docs/NATIVE_PROBLEMS.md).
 
-[Changelog](#changelog) · [Install](#installation) · [Quick start](#quick-start) · [All measurements](tests/benchmark/scaling/results/README.md) · [Reproduce the study](tests/benchmark/scaling/README.md)
+[Changelog](#changelog) · [Install](#installation) · [Quick start](#quick-start) · [PyPI downloads](#pypi-downloads) · [All measurements](tests/benchmark/scaling/results/README.md) · [Reproduce the study](tests/benchmark/scaling/README.md)
 
 ## Changelog
 
@@ -136,6 +136,15 @@ The largest run evaluates 2,048 times as many offspring per generation as
 the smallest. The fixed generation count shows what that extra work buys.
 One seed cannot estimate variation across seeds. [Download the CSV](tests/benchmark/scaling/results/summary.csv)
 for loop totals, timing percentiles, active counts and full-precision metrics.
+
+## PyPI downloads
+
+![Monthly and cumulative CUDA-MOEA downloads on PyPI](assets/pypi_downloads.svg)
+
+The bars show monthly downloads for up to 12 months. The line counts all
+downloads since the first release on July 24, 2026. Both exclude known
+mirrors. The [daily CSV](assets/pypi_downloads.csv) contains the counts
+from [PyPI Stats](https://pypistats.org/packages/cuda-moea).
 
 ## How large populations fit on one GPU
 

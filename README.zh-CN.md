@@ -30,7 +30,7 @@
 
 标准 DTLZ1–7 实验可以从 Python 调用 `cm.run_dtlz`，也可以独立运行 CUDA 程序。自定义问题可用 `cm.NSGA3` 和 `cm.RVEA` 组合 PyTorch 算子及[原生 CUDA 问题](docs/NATIVE_PROBLEMS.zh-CN.md)。
 
-[更新日志](#更新日志) · [安装](#安装) · [快速开始](#快速开始) · [完整数值表](tests/benchmark/scaling/results/README.md) · [复现实验](tests/benchmark/scaling/README.zh-CN.md)
+[更新日志](#更新日志) · [安装](#安装) · [快速开始](#快速开始) · [PyPI 下载量](#pypi-下载量) · [完整数值表](tests/benchmark/scaling/results/README.md) · [复现实验](tests/benchmark/scaling/README.zh-CN.md)
 
 ## 更新日志
 
@@ -97,6 +97,12 @@ IGD 越小，解析前沿的 131,072 个参考点到最终非支配解集的平�
 ![各问题的单卡峰值显存增量与决策矩阵容量](tests/benchmark/scaling/results/memory.svg)
 
 最大档每代评估的子代数量是最小档的 2,048 倍。固定代数可以比较扩容带来的收益和成本。每组采用一个种子，无法据此估计跨种子的波动。[下载 CSV](tests/benchmark/scaling/results/summary.csv) 可查看迭代总耗时、每代耗时分位数、存活个体数及完整精度的质量指标。
+
+## PyPI 下载量
+
+![CUDA-MOEA 在 PyPI 的每月下载量和累计下载量](assets/pypi_downloads.svg)
+
+蓝柱展示最近最多 12 个月的下载量，橙线展示自 2026 年 7 月 24 日首次发布以来的累计下载量。两者均排除已知镜像站的下载。[每日数据 CSV](assets/pypi_downloads.csv) 来自 [PyPI Stats](https://pypistats.org/packages/cuda-moea)。
 
 ## 大种群如何在单卡上运行
 

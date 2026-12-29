@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="536" viewBox="0 0 1080 536" role="img" aria-labelledby="title desc">
+<title id="title">CUDA-MOEA downloads on PyPI</title>
+<desc id="desc">Monthly downloads and cumulative downloads since 2026-07-24. 574 downloads through 2026-12-28, excluding known mirrors.</desc>
+<style>
+text {font-family:Inter,"Segoe UI",Arial,"DejaVu Sans",sans-serif;fill:#122d48}
+.muted {fill:#526a81} .blue {fill:#145dc1} .orange {fill:#ba480b}
+.bar {fill:#216ad1} .line {stroke:#e2671a} .dot {fill:#e2671a}
+.grid {stroke:#8499af;stroke-opacity:.32}
+@media (prefers-color-scheme: dark) {
+  text {fill:#f0f6fc} .muted {fill:#a3b6ca} .blue {fill:#75b6ff} .orange {fill:#ffab69}
+  .bar {fill:#388bfd} .line {stroke:#ff994c} .dot {fill:#ff994c}
+}
+</style>
+<rect x="36" y="28" width="28" height="6" rx="3" class="bar"/>
+<rect x="68" y="28" width="13" height="6" rx="3" class="dot"/>
+<text x="94.0" y="37.0" font-size="17" font-weight="700" class="muted" text-anchor="start">CUDA-MOEA</text>
+<text x="36.0" y="83.0" font-size="38" font-weight="700" class="heading" text-anchor="start">PyPI downloads</text>
+<text x="1044.0" y="37.0" font-size="16" font-weight="700" class="muted" text-anchor="end">ALL TIME</text>
+<text x="1044.0" y="83.0" font-size="40" font-weight="700" class="orange" text-anchor="end">574</text>
+<rect x="38" y="105" width="14" height="14" rx="3" class="bar"/>
+<text x="62.0" y="119.0" font-size="18" font-weight="600" class="blue" text-anchor="start">Monthly downloads</text>
+<path d="M 802 112 h 32" class="line" stroke-width="3"/>
+<circle cx="818" cy="112" r="5" class="dot"/>
+<text x="1044.0" y="119.0" font-size="18" font-weight="600" class="orange" text-anchor="end">Cumulative downloads</text>
+<path d="M88 427.0 H992" class="grid"/>
+<text x="74.0" y="433.0" font-size="16" font-weight="500" class="blue" text-anchor="end">0</text>
+<text x="1006.0" y="433.0" font-size="16" font-weight="500" class="orange" text-anchor="start">0</text>
+<path d="M88 359.0 H992" class="grid"/>
+<text x="74.0" y="365.0" font-size="16" font-weight="500" class="blue" text-anchor="end">100</text>
+<text x="1006.0" y="365.0" font-size="16" font-weight="500" class="orange" text-anchor="start">200</text>
+<path d="M88 291.0 H992" class="grid"/>
+<text x="74.0" y="297.0" font-size="16" font-weight="500" class="blue" text-anchor="end">200</text>
+<text x="1006.0" y="297.0" font-size="16" font-weight="500" class="orange" text-anchor="start">400</text>
+<path d="M88 223.0 H992" class="grid"/>
+<text x="74.0" y="229.0" font-size="16" font-weight="500" class="blue" text-anchor="end">300</text>
+<text x="1006.0" y="229.0" font-size="16" font-weight="500" class="orange" text-anchor="start">600</text>
+<path d="M88 155.0 H992" class="grid"/>
+<text x="74.0" y="161.0" font-size="16" font-weight="500" class="blue" text-anchor="end">400</text>
+<text x="1006.0" y="161.0" font-size="16" font-weight="500" class="orange" text-anchor="start">800</text>
+<rect x="127.3" y="365.8" width="72.0" height="61.2" rx="4" class="bar"/>
+<text x="163.3" y="355.8" font-size="18" font-weight="700" class="heading" text-anchor="middle">90</text>
+<text x="163.3" y="455.0" font-size="17" font-weight="600" class="heading" text-anchor="middle">Jul</text>
+<text x="163.3" y="477.0" font-size="15" font-weight="500" class="muted" text-anchor="middle">2026</text>
+<rect x="278.0" y="416.8" width="72.0" height="10.2" rx="4" class="bar"/>
+<text x="314.0" y="376.2" font-size="18" font-weight="700" class="heading" text-anchor="middle">15</text>
+<text x="314.0" y="455.0" font-size="17" font-weight="600" class="heading" text-anchor="middle">Aug</text>
+<rect x="428.7" y="367.8" width="72.0" height="59.2" rx="4" class="bar"/>
+<text x="464.7" y="348.8" font-size="18" font-weight="700" class="heading" text-anchor="middle">87</text>
+<text x="464.7" y="455.0" font-size="17" font-weight="600" class="heading" text-anchor="middle">Sep</text>
+<rect x="579.3" y="409.3" width="72.0" height="17.7" rx="4" class="bar"/>
+<text x="615.3" y="399.3" font-size="18" font-weight="700" class="heading" text-anchor="middle">26</text>
+<text x="615.3" y="455.0" font-size="17" font-weight="600" class="heading" text-anchor="middle">Oct</text>
+<rect x="730.0" y="409.3" width="72.0" height="17.7" rx="4" class="bar"/>
+<text x="766.0" y="399.3" font-size="18" font-weight="700" class="heading" text-anchor="middle">26</text>
+<text x="766.0" y="455.0" font-size="17" font-weight="600" class="heading" text-anchor="middle">Nov</text>
+<rect x="880.7" y="202.6" width="72.0" height="224.4" rx="4" class="bar"/>
+<text x="916.7" y="192.6" font-size="18" font-weight="700" class="heading" text-anchor="middle">330</text>
+<text x="916.7" y="455.0" font-size="17" font-weight="600" class="heading" text-anchor="middle">Dec*</text>
+<polyline points="163.3,396.4 314.0,391.3 464.7,361.7 615.3,352.9 766.0,344.0 916.7,231.8" fill="none" stroke-width="3.5" stroke-linejoin="round" class="line"/>
+<circle cx="163.3" cy="396.4" r="5.5" class="dot"/>
+<circle cx="314.0" cy="391.3" r="5.5" class="dot"/>
+<circle cx="464.7" cy="361.7" r="5.5" class="dot"/>
+<circle cx="615.3" cy="352.9" r="5.5" class="dot"/>
+<circle cx="766.0" cy="344.0" r="5.5" class="dot"/>
+<circle cx="916.7" cy="231.8" r="5.5" class="dot"/>
+<path d="M36 491 H1044" class="grid"/>
+<text x="36.0" y="519.0" font-size="16" font-weight="500" class="muted" text-anchor="start">PyPI Stats · Known mirrors excluded</text>
+<text x="540.0" y="519.0" font-size="16" font-weight="500" class="muted" text-anchor="middle">* Month to date</text>
+<text x="1044.0" y="519.0" font-size="16" font-weight="500" class="muted" text-anchor="end">Through 28 Dec 2026 UTC</text>
+</svg>
