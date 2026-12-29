@@ -143,8 +143,8 @@ for loop totals, timing percentiles, active counts and full-precision metrics.
 
 The bars show monthly downloads for up to 12 months. The line counts all
 downloads since the first release on July 24, 2026. Both exclude known
-mirrors. The [daily CSV](assets/pypi_downloads.csv) contains the counts
-from [PyPI Stats](https://pypistats.org/packages/cuda-moea).
+mirrors. The [daily CSV](assets/pypi_downloads.csv) and chart update on the
+third of each month using [PyPI Stats](https://pypistats.org/packages/cuda-moea).
 
 ## How large populations fit on one GPU
 

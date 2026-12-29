@@ -102,7 +102,7 @@ IGD 越小，解析前沿的 131,072 个参考点到最终非支配解集的平�
 
 ![CUDA-MOEA 在 PyPI 的每月下载量和累计下载量](assets/pypi_downloads.svg)
 
-蓝柱展示最近最多 12 个月的下载量，橙线展示自 2026 年 7 月 24 日首次发布以来的累计下载量。两者均排除已知镜像站的下载。[每日数据 CSV](assets/pypi_downloads.csv) 来自 [PyPI Stats](https://pypistats.org/packages/cuda-moea)。
+蓝柱展示最近最多 12 个月的下载量，橙线展示自 2026 年 7 月 24 日首次发布以来的累计下载量。两者均排除已知镜像站的下载。[每日数据 CSV](assets/pypi_downloads.csv) 和图表于每月 3 日根据 [PyPI Stats](https://pypistats.org/packages/cuda-moea) 自动更新。
 
 ## 大种群如何在单卡上运行
 
